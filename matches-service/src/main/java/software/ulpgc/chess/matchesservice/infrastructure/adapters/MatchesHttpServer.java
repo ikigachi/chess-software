@@ -8,6 +8,7 @@ import software.ulpgc.chess.application.domain.model.Color;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
+import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
 
 import java.net.URI;
@@ -35,10 +36,16 @@ public final class MatchesHttpServer implements AutoCloseable {
             if (creation != null) config.routes.post(InternalMatchCreationApiHandler.PATH, creation::create);
             config.routes.exception(GameCreator.CreationConflict.class, (exception, context) ->
                     sendError(context, 409, exception.getMessage()));
+            config.routes.exception(MatchCreationStore.CreationConflict.class, (exception, context) ->
+                    sendError(context, 409, exception.getMessage()));
             config.routes.exception(IllegalArgumentException.class, (exception, context) ->
                     sendError(context, 400, exception.getMessage()));
-            config.routes.exception(IllegalStateException.class, (exception, context) ->
-                    sendError(context, 503, "Game service is unavailable. Try again later."));
+            config.routes.exception(IllegalStateException.class, (exception, context) -> {
+                String message = InternalMatchCreationApiHandler.PATH.equals(context.path())
+                        ? "Match creation could not be confirmed. Retry the same request."
+                        : "Game service is unavailable. Try again later.";
+                sendError(context, 503, message);
+            });
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     sendError(context, 404, "Not found"));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {

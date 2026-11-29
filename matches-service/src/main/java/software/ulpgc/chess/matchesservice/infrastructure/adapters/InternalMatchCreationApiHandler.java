@@ -3,7 +3,7 @@ package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 import com.google.gson.*;
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.User;
-import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
+import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,14 +13,14 @@ import java.util.Objects;
 public final class InternalMatchCreationApiHandler {
     static final String PATH = "/internal/matches";
     private final byte[] authorization;
-    private final GameCreator games;
+    private final CreateMatchUseCase createMatch;
     private final Gson gson = new GsonBuilder().setStrictness(Strictness.STRICT).create();
 
-    public InternalMatchCreationApiHandler(String gatewayToken, GameCreator games) {
+    public InternalMatchCreationApiHandler(String gatewayToken, CreateMatchUseCase createMatch) {
         if (gatewayToken == null || !gatewayToken.matches("[A-Za-z0-9_-]{32,128}"))
             throw new IllegalArgumentException("The gateway token must contain 32-128 URL-safe characters.");
         authorization = ("Bearer " + gatewayToken).getBytes(StandardCharsets.UTF_8);
-        this.games = Objects.requireNonNull(games);
+        this.createMatch = Objects.requireNonNull(createMatch);
     }
 
     void create(Context context) throws IOException {
@@ -42,8 +42,8 @@ public final class InternalMatchCreationApiHandler {
         }
         JsonObject fields = parseJsonRequest(body);
         User creator = new User(requireString(fields, "playerId"), requireString(fields, "name"));
-        var room = games.createOnce(requireString(fields, "operationKey"), requireString(fields, "code"), creator);
-        MatchesHttpResponse.sendJsonResponse(context, 201, new CreationView(room.code(), room.game().id()));
+        var confirmed = createMatch.execute(requireString(fields, "operationKey"), requireString(fields, "code"), creator);
+        MatchesHttpResponse.sendJsonResponse(context, 201, new CreationView(confirmed.code(), confirmed.gameId()));
     }
 
     private JsonObject parseJsonRequest(byte[] body) {

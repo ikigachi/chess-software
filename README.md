@@ -521,9 +521,10 @@ the CSRF token at the public entry point. The request carries the resulting play
 name. The two directions use separate service credentials. A browser cookie or the credential
 used by matches-service to call game-service cannot authorize a gateway request.
 
-The handler calls `GameCreator` and returns `201` with `code` and `gameId`. An identical retry confirms
-the same game, a conflicting creation returns `409`, and unavailable storage or an unconfirmed response
-from game-service returns `503`. Invalid authentication returns `401`. Requests require JSON up to 8192
+The handler delegates to `CreateMatchUseCase` and returns `201` with `code` and `gameId` after storing
+the confirmation. An identical retry recovers the same creation. A conflicting creation returns `409`,
+and unavailable storage or an unconfirmed response from game-service returns `503` with instructions
+to retry the same request. Invalid authentication returns `401`. Requests require JSON up to 8192
 bytes and produce a response with no browser cookies. Integration tests explicitly install the
 handler and exercise it against game-service. The normal matches-service entry point exposes the
 read API. Public creation will require a persistent coordinator and must avoid a call back into
@@ -535,8 +536,12 @@ path is `.regalia/matches.sqlite`. A reservation records the operation key, uniq
 creator. It remains pending until a game identifier is confirmed. Repeating the same reservation
 returns the existing record after a restart. Changing the request or assigning a different game
 to a confirmed reservation returns a conflict. One game can be linked to one reservation.
-The tests exercise this store in temporary databases. A later coordinator will reserve before
-calling game-service and confirm after receiving a valid game response.
+The coordinator commits the reservation before calling game-service and confirms it in a separate
+transaction. A lost game reply or failed local confirmation leaves a pending reservation. Repeating the
+same request after restart resends the stored payload through `GameCreator`, which recovers the game and
+its moves. Once confirmed, future retries return the stored reference directly. Integration tests cover
+these cases with temporary databases. A definitive conflict from game-service currently retains the
+reservation. Handling that terminal outcome and connecting the public create flow are later steps.
 
 `RoomRepository.save` is currently the persistence boundary for both the room and its complete move history. SQLite commits these values together and rolls back a failed write. `Main` injects that repository into the use cases. The HTTP server serializes operations within one process; the repository port currently provides no compare-and-set version or multi-process coordination guarantee. Running more game-service replicas therefore requires additional session and concurrency work.
 
@@ -609,7 +614,7 @@ Run the Java checks that do not require Docker from the repository root:
 mvn test
 ```
 
-The Java suites contain 256 cases, including five opt-in deployment checks. The matches-service reactor passed all 251 cases without Docker. Four new storage checks cover reopening a pending reservation, preserved game references, exclusive room codes, conflicting assignments and a failed confirmation that can be retried. Two additional integration cases cover the trusted gateway handoff, retry confirmation, conflicting actors and rejection before game creation. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. The Docker checks passed in an earlier verification. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The five Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login/profile/history recovery after recreating account and game containers. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
+The Java suites contain 258 cases, including five opt-in deployment checks. The matches-service reactor passed all 253 cases without Docker. Two creation-coordination checks cover a lost game reply and a failed confirmation write, preserving the original game on retry. Four new storage checks cover reopening a pending reservation, preserved game references, exclusive room codes, conflicting assignments and a failed confirmation that can be retried. Two additional integration cases cover the trusted gateway handoff, retry confirmation, conflicting actors and rejection before game creation. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. The Docker checks passed in an earlier verification. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The five Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login/profile/history recovery after recreating account and game containers. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
 
 To verify the disconnection notice, set one browser window to Offline in its developer tools. Wait for the other player to see the notice, then restore the connection. Both players can continue with the same turn and move history.
 

@@ -12,11 +12,13 @@ import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
+import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCreator;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCreationApiHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,6 +27,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -37,6 +40,7 @@ class MatchesHttpIntegrationTest {
     private static final String CREATION_REQUEST = """
             {"operationKey":"gateway-creation-1","code":"NEW003","playerId":"verified-player","name":"Recorded Guest"}
             """;
+    private static final User MATCH_CREATOR = new User("verified-player", "Recorded Guest");
     @TempDir Path directory;
     private final HttpClient client = HttpClient.newHttpClient();
     private SqliteDatabase database;
@@ -187,13 +191,67 @@ class MatchesHttpIntegrationTest {
             Room room = repository.findByCode("NEW003").orElseThrow();
             assertEquals("NEW003", result.get("code").getAsString());
             assertEquals(room.game().id(), result.get("gameId").getAsString());
-            assertEquals(new User("verified-player", "Recorded Guest"), room.white());
+            assertEquals(MATCH_CREATOR, room.white());
             assertEquals(first.body(), sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST).body());
             assertEquals(409, sendCreation(coordinator.uri(), GATEWAY_TOKEN,
                     CREATION_REQUEST.replace("verified-player", "another-player")).statusCode());
             assertEquals(room, repository.findByCode("NEW003").orElseThrow());
             assertTrue(first.headers().firstValue("Set-Cookie").isEmpty());
             assertEquals("no-store", first.headers().firstValue("Cache-Control").orElseThrow());
+        }
+    }
+
+    @Test void aLostGameConfirmationCanBeRecoveredAfterRestartingTheCoordinator() throws Exception {
+        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
+            try (var coordinator = startCoordinator((key, code, player) -> {
+                creator.createOnce(key, code, player);
+                throw new IllegalStateException("Game reply was lost after committing.");
+            })) {
+                var uncertain = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+                assertEquals(503, uncertain.statusCode());
+                assertFalse(openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).isConfirmed());
+            }
+
+            Room originalRoom = repository.findByCode("NEW003").orElseThrow();
+            Room played = originalRoom.join(new User("opponent", "Opponent"))
+                    .move(MATCH_CREATOR, new Move(Square.at("e2"), Square.at("e4")));
+            repository.save(played);
+            try (var restarted = startCoordinator(creator)) {
+                var recovered = sendCreation(restarted.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+                assertEquals(201, recovered.statusCode());
+                assertEquals(played.game().id(), JsonParser.parseString(recovered.body()).getAsJsonObject().get("gameId").getAsString());
+                assertEquals(played, repository.findByCode("NEW003").orElseThrow());
+                assertEquals(played.game().id(), openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).gameId());
+            }
+        }
+        try (var restarted = startCoordinator((key, code, player) -> {
+            throw new AssertionError("The confirmed reservation must be returned without a new request.");
+        })) {
+            assertEquals(201, sendCreation(restarted.uri(), GATEWAY_TOKEN, CREATION_REQUEST).statusCode());
+        }
+    }
+
+    @Test void aFailureSavingTheLocalConfirmationLeavesTheOperationRecoverable() throws Exception {
+        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN);
+             var coordinator = startCoordinator(creator);
+             var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TRIGGER fail_confirmation AFTER UPDATE OF game_id ON match_creations
+                    BEGIN SELECT RAISE(ABORT, 'Confirmation failed'); END
+                    """);
+            var uncertain = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+            assertEquals(503, uncertain.statusCode());
+            assertTrue(uncertain.body().contains("Retry the same request"));
+            assertFalse(uncertain.body().contains("Confirmation failed"));
+            assertFalse(openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).isConfirmed());
+            Room created = repository.findByCode("NEW003").orElseThrow();
+            statement.executeUpdate("DROP TRIGGER fail_confirmation");
+
+            var recovered = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+            assertEquals(201, recovered.statusCode());
+            assertEquals(created, repository.findByCode("NEW003").orElseThrow());
+            assertEquals(created.game().id(), openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).gameId());
         }
     }
 
@@ -215,10 +273,19 @@ class MatchesHttpIntegrationTest {
     }
 
     private MatchesHttpServer startCoordinator(GameCreator creator) {
+        var create = new CreateMatchUseCase(openCreationStore(), creator);
         var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games),
-                new InternalMatchCreationApiHandler(GATEWAY_TOKEN, creator));
+                new InternalMatchCreationApiHandler(GATEWAY_TOKEN, create));
         coordinator.start();
         return coordinator;
+    }
+
+    private Path creationDatabasePath() { return directory.resolve("matches.sqlite"); }
+
+    private SqliteMatchCreationStore openCreationStore() {
+        var creations = new SqliteMatchCreationStore(creationDatabasePath());
+        creations.initializeSchema();
+        return creations;
     }
 
     private HttpResponse<String> sendCreation(URI coordinator, String token, String body) throws Exception {
