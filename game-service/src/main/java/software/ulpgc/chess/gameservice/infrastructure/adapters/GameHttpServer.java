@@ -14,6 +14,11 @@ public final class GameHttpServer implements AutoCloseable {
 
     public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
                           BrowserAccountApiHandler accounts) {
+        this(port, rooms, games, profiles, accounts, null);
+    }
+
+    public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
+                          BrowserAccountApiHandler accounts, InternalRoomCreationApiHandler internalCreation) {
         Objects.requireNonNull(rooms);
         Objects.requireNonNull(games);
         Objects.requireNonNull(profiles);
@@ -39,6 +44,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.get("/games/{id}", games::retrieve);
             config.routes.put("/games/{id}", games::move);
             config.routes.post("/games", games::create);
+            if (internalCreation != null) config.routes.post("/internal/rooms", internalCreation::create);
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
@@ -47,6 +53,7 @@ public final class GameHttpServer implements AutoCloseable {
                 if (context.path().equals("/api/session")) allowed = "GET, POST, DELETE";
                 if (context.path().equals("/api/accounts")) allowed = "POST";
                 if (context.path().equals("/api/accounts/current")) allowed = "DELETE";
+                if (context.path().equals("/internal/rooms")) allowed = "POST";
                 context.header("Allow", allowed);
                 games.error(context, 405, ApiMessages.METHOD_NOT_ALLOWED);
             });

@@ -26,9 +26,13 @@ public class Main {
             BrowserSessions sessions = new BrowserSessions(players, accountAccess);
             RoomApiHandler api = new RoomApiHandler(create, get, enter, move, sessions, codec);
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
+            var createOnce = new CreateRoomOnceUseCase(repository);
+            String coordinatorToken = System.getenv("REGALIA_MATCHES_TOKEN");
+            var internalCreation = coordinatorToken == null ? null
+                    : new InternalRoomCreationApiHandler(coordinatorToken, createOnce, codec);
             GameHttpServer server = new GameHttpServer(port, api,
-                    new GameApiHandler(create, new CreateRoomOnceUseCase(repository), get, move, sessions, codec), profiles,
-                    new BrowserAccountApiHandler(accountAccess, sessions));
+                    new GameApiHandler(create, createOnce, get, move, sessions, codec), profiles,
+                    new BrowserAccountApiHandler(accountAccess, sessions), internalCreation);
             try {
                 server.start(args.length > 3 ? args[3] : "127.0.0.1");
             } catch (Exception exception) {

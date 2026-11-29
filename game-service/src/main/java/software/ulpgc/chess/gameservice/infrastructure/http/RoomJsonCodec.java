@@ -24,6 +24,12 @@ public final class RoomJsonCodec {
                 operationKey, operationKey == null ? null : readOptionalString(fields, "code"));
     }
 
+    public InternalRoomCreationRequest parseInternalRoomCreationRequest(String json) {
+        JsonObject fields = parseJsonObject(json);
+        return new InternalRoomCreationRequest(readOptionalString(fields, "operationKey"), readOptionalString(fields, "code"),
+                readOptionalString(fields, "playerId"), readOptionalString(fields, "name"));
+    }
+
     public MoveRequest moveRequest(String json) {
         JsonObject fields = parseJsonObject(json);
         return new MoveRequest(readOptionalString(fields, "from"), readOptionalString(fields, "to"),
@@ -54,6 +60,7 @@ public final class RoomJsonCodec {
     }
 
     public record CreateRequest(String name, String token, String operationKey, String code) {}
+    public record InternalRoomCreationRequest(String operationKey, String code, String playerId, String name) {}
     public record MoveRequest(String from, String to, String promotion, String token) {}
     public record UpdatePlayerProfileRequest(String name, String token) {}
 

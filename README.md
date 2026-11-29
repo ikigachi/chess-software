@@ -494,6 +494,24 @@ before editing the details. Discarding clears only the tab's retry record; it do
 Closing the tab ends its session-storage lifetime. Creation requires available session storage; a storage
 failure before saving the request prevents an untracked POST. Other room operations use their existing API.
 
+The optional internal creation contract is `POST /internal/rooms` in game-service. Its Java `Main` enables
+this route only when `REGALIA_MATCHES_TOKEN` is set to a private random token of 32-128 URL-safe letters,
+digits, underscores or hyphens. Invalid configuration prevents startup; an absent variable leaves the route
+unregistered. The caller must send the matching `Authorization: Bearer ...` header and JSON containing
+`operationKey`, `code`, `playerId` and `name`. The code must already match `[A-Z0-9_-]{1,30}`. A browser
+cookie, account bearer or JSON `token` field does not grant coordinator authority. Authentication precedes
+body parsing. Requests require `application/json` and are limited to 8192 bytes.
+
+`InternalRoomCreationApiHandler` delegates to the existing `CreateRoomOnceUseCase` and its transactional
+store. Success and identical retries return `201`, `Location: /games/{code}` and the current game response,
+including moves recorded since creation. Conflicts return `409`; invalid input returns `400`, missing or wrong
+coordinator authentication `401`, oversized bodies `413`, unsupported content types `415` and unavailable
+storage `503`. The operation neither creates nor selects a browser session. It preserves the current Room
+aggregate and identifier mapping; separate game creation and participant assignment remain future work.
+NGINX does not route `/internal/rooms`, Compose does not configure this secret, and matches-service does
+not call this route yet. Its future caller must verify the acting player before asserting `playerId`; the
+service credential authenticates the coordinator, not an end user. No browser receives that credential.
+
 `RoomRepository.save` is currently the persistence boundary for both the room and its complete move history. SQLite commits these values together and rolls back a failed write. `Main` injects that repository into the use cases. The HTTP server serializes operations within one process; the repository port currently provides no compare-and-set version or multi-process coordination guarantee. Running more game-service replicas therefore requires additional session and concurrency work.
 
 Examples checked by the current contracts:
@@ -513,7 +531,7 @@ Examples checked by the current contracts:
 
 The target owner of room codes, seats, participant snapshots, encounter creation time and the game reference is `matches-service`. `game-service` will own chess state, moves and result, and must have a verified assignment of the player identifier authorized for each color. `player-service` remains the profile owner. Until the extraction is implemented, the current `Room` aggregate and the room-and-move transaction remain together in `game-service`.
 
-Participant assignment in a future game-service boundary will be an authenticated internal operation. Public clients will not configure authorized players by supplying identifiers. The inbound adapter must resolve a verified actor before invoking an application operation; internal authentication and the concrete port will be selected when those callers are implemented. Reads must not trigger internal participant updates or acquire cross-service locks.
+Participant assignment in a future game-service boundary will be an authenticated internal operation. Public clients will not configure authorized players by supplying identifiers. The optional `/internal/rooms` creation adapter now authenticates a coordinator using a dedicated bearer credential, while its future caller still needs a verified end-user boundary. Black-seat assignment and a separate game-creation port remain pending. Reads must not trigger internal participant updates or acquire cross-service locks.
 
 The planned application-level operations at that boundary are:
 
@@ -524,7 +542,9 @@ The planned application-level operations at that boundary are:
 | Read a game | Game identifier and the actor required by the eventual read policy | Return the game, assigned player identifiers, current state and ordered history without changing seats or recovering pending operations. |
 | Submit a move | Game identifier, server-verified acting player, move, expected move count and stable operation key | Check membership, turn, expected state and chess rules. A repeated completed operation returns its outcome; a conflicting state or payload is rejected without appending another move. |
 
-These requirements belong to the future extraction. They do not add endpoints or promise operation-key support in the current HTTP API.
+These requirements belong to the future extraction. The current keyed public creation and optional internal
+room-creation route provide deduplication within the existing Room aggregate. They do not implement the
+separate game identifier, seat-assignment or move-deduplication contracts in this table.
 
 The migration must preserve these steps:
 
@@ -533,7 +553,7 @@ The migration must preserve these steps:
 3. Before distributing creation or joining, implement stable operation keys, retry handling and a visible incomplete state when necessary. A retry with the same key and payload must return the same outcome; a conflicting payload must be rejected. Reserve a seat once, and never report a room as ready until its game and authorized participants agree.
 4. Verify failures after game creation, after seat reservation and after a write whose response is lost. A retry or explicit recovery must complete or report the incomplete operation without duplicate games, changed seats or lost moves. Queries stay read-only. Cut over to one writer per data set only after this behavior and a recovery procedure have been checked; retain the previous storage for recovery during the migration.
 
-These are extraction requirements, not guarantees already offered by independent services. Registration will first provide the account-to-player association needed for the planned authenticated actor. The current local transaction remains authoritative until distributed failure handling is implemented and verified.
+These are extraction requirements, not guarantees already offered by independent services. The account services already supply stable player identities; their use at the coordinator boundary remains pending. The current local transaction remains authoritative until distributed failure handling is implemented and verified.
 
 ## Incorporated idea
 
@@ -563,7 +583,7 @@ Run the Java checks that do not require Docker from the repository root:
 mvn test
 ```
 
-The Java suites contain 223 cases: 218 without Docker and five opt-in deployment checks. All passed in this verification. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The five Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login/profile/history recovery after recreating account and game containers. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
+The Java suites contain 247 cases: 242 without Docker and five opt-in deployment checks. This change passed the 229 cases in game-service and its upstream modules, including 24 internal-creation HTTP checks for coordinator authentication, unchanged browser sessions, keyed retries with history, conflicts, rejected input, transport limits and unavailable storage. The matches-service and Docker checks passed in the preceding verification. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The five Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login/profile/history recovery after recreating account and game containers. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
 
 To verify the disconnection notice, set one browser window to Offline in its developer tools. Wait for the other player to see the notice, then restore the connection. Both players can continue with the same turn and move history.
 
