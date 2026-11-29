@@ -1,0 +1,69 @@
+package software.ulpgc.chess.matchesservice.infrastructure.adapters;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.Strictness;
+import software.ulpgc.chess.application.domain.model.*;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Locale;
+
+final class GameJsonCodec {
+    private final Gson gson = new GsonBuilder().setStrictness(Strictness.STRICT).create();
+
+    String writeCreationRequest(String operationKey, String code, User creator) {
+        return gson.toJson(new CreationRequest(operationKey, code, creator.id(), creator.name()));
+    }
+
+    Room readRoom(byte[] body) throws IOException {
+        return readRoom(gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class));
+    }
+
+    private Room readRoom(JsonObject fields) throws IOException {
+        String id = readRequiredString(fields, "id");
+        JsonObject room = readRequiredObject(fields, "room");
+        User white = readUser(readRequiredObject(room, "white"));
+        if (!room.has("black")) throw new IOException("Game response has no Black participant field.");
+        User black = room.get("black").isJsonNull() ? null : readUser(readRequiredObject(room, "black"));
+        var history = room.get("moves");
+        if (history == null || !history.isJsonArray()) throw new IOException("Game response has no move history.");
+        var moves = new ArrayList<Move>();
+        for (var element : history.getAsJsonArray()) {
+            if (!element.isJsonObject()) throw new IOException("Game response contains an invalid move.");
+            JsonObject move = element.getAsJsonObject();
+            var value = move.get("promotion");
+            Promotion promotion = value == null || value.isJsonNull() ? null
+                    : Promotion.valueOf(capitalize(readRequiredString(move, "promotion")));
+            moves.add(new Move(Square.at(readRequiredString(move, "from")), Square.at(readRequiredString(move, "to")), promotion));
+        }
+        if (black == null && !moves.isEmpty()) throw new IOException("Game has moves without a Black participant.");
+        return new Room(readRequiredString(room, "code"), white, black, Game.replay(id, moves));
+    }
+
+    private String capitalize(String name) {
+        String normalized = name.toLowerCase(Locale.ROOT);
+        return normalized.substring(0, 1).toUpperCase(Locale.ROOT) + normalized.substring(1);
+    }
+
+    private User readUser(JsonObject fields) throws IOException {
+        return new User(readRequiredString(fields, "id"), readRequiredString(fields, "name"));
+    }
+
+    private JsonObject readRequiredObject(JsonObject fields, String name) throws IOException {
+        var value = fields == null ? null : fields.get(name);
+        if (value == null || !value.isJsonObject()) throw new IOException("Game response has no valid " + name + ".");
+        return value.getAsJsonObject();
+    }
+
+    private String readRequiredString(JsonObject fields, String name) throws IOException {
+        var value = fields == null ? null : fields.get(name);
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank())
+            throw new IOException("Game response has no valid " + name + ".");
+        return value.getAsString();
+    }
+
+    private record CreationRequest(String operationKey, String code, String playerId, String name) {}
+}

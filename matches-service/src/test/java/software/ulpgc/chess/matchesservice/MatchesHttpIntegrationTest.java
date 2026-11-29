@@ -1,7 +1,6 @@
 package software.ulpgc.chess.matchesservice;
 
 import com.google.gson.JsonParser;
-import io.javalin.Javalin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,7 +11,9 @@ import software.ulpgc.chess.gameservice.application.ports.AccountRegistration;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
+import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCreator;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
 
@@ -30,12 +31,13 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MatchesHttpIntegrationTest {
+    private static final String COORDINATOR_TOKEN = "test-matches-creation-key-0123456789";
     @TempDir Path directory;
     private final HttpClient client = HttpClient.newHttpClient();
     private SqliteDatabase database;
     private SqliteRoomRepository repository;
     private Room original;
-    private Javalin source;
+    private GameHttpServer source;
     private HttpGameReader games;
     private MatchesHttpServer matches;
 
@@ -54,12 +56,21 @@ class MatchesHttpIntegrationTest {
 
     private void startServices() {
         var unusedAccounts = new UnusedAccountServices();
-        var sessions = new BrowserSessions(credential -> { throw new AssertionError("A query resolved a guest."); },
-                new AccountAccessUseCases(unusedAccounts, unusedAccounts));
-        var handler = new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), new GetRoomUseCase(repository),
-                new MoveUseCase(repository), sessions, new RoomJsonCodec());
-        source = Javalin.create(config -> config.routes.get("/games/{id}", handler::retrieve)).start("127.0.0.1", 0);
-        games = new HttpGameReader(URI.create("http://127.0.0.1:" + source.port()));
+        var access = new AccountAccessUseCases(unusedAccounts, unusedAccounts);
+        var sessions = new BrowserSessions(credential -> { throw new AssertionError("A service call resolved a guest."); }, access);
+        var codec = new RoomJsonCodec();
+        var get = new GetRoomUseCase(repository);
+        var create = new CreateRoomUseCase(repository);
+        var createOnce = new CreateRoomOnceUseCase(repository);
+        var move = new MoveUseCase(repository);
+        var rooms = new RoomApiHandler(create, get, new EnterRoomUseCase(get, new JoinRoomUseCase(repository)), move, sessions, codec);
+        var handler = new GameApiHandler(create, createOnce, get, move, sessions, codec);
+        var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
+                credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);
+        source = new GameHttpServer(0, rooms, handler, profiles, new BrowserAccountApiHandler(access, sessions),
+                new InternalRoomCreationApiHandler(COORDINATOR_TOKEN, createOnce, codec));
+        source.start();
+        games = new HttpGameReader(source.uri());
         matches = new MatchesHttpServer(0, new GetMatchUseCase(games));
         matches.start();
     }
@@ -67,7 +78,7 @@ class MatchesHttpIntegrationTest {
     @AfterEach void stop() {
         if (matches != null) matches.close();
         if (games != null) games.close();
-        if (source != null) source.stop();
+        if (source != null) source.close();
         client.close();
     }
 
@@ -129,7 +140,7 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void anUnavailableGameSourceReturns503AndCanRecoverWithoutAStoredMatchCopy() throws Exception {
-        source.stop();
+        source.close();
         assertEquals(503, query("ABC123").statusCode());
         matches.close();
         games.close();
@@ -143,11 +154,30 @@ class MatchesHttpIntegrationTest {
         }
     }
 
+    @Test void theCreationAdapterCanRetryAgainstGameServiceWithoutReplacingTheRoomOrItsMoves() {
+        var creator = new User("creator-id", "Recorded Álix");
+        try (var unavailable = new HttpGameCreator(source.uri(), "test-matches-invalid-key-0123456789")) {
+            assertThrows(IllegalStateException.class, () -> unavailable.createOnce("creation-1", "NEW001", creator));
+            assertTrue(repository.findByCode("NEW001").isEmpty());
+        }
+        try (var creations = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
+            Room initial = creations.createOnce("creation-1", "NEW001", creator);
+            assertEquals("NEW001", initial.code());
+            assertEquals(creator, initial.white());
+            Room played = initial.join(new User("opponent", "Opponent")).move(creator, new Move(Square.at("e2"), Square.at("e4")));
+            repository.save(played);
+            assertEquals(played, creations.createOnce("creation-1", "NEW001", creator));
+            assertThrows(GameCreator.CreationConflict.class, () -> creations.createOnce("creation-1", "NEW002", creator));
+            assertTrue(repository.findByCode("NEW002").isEmpty());
+            assertEquals(played, repository.findByCode("NEW001").orElseThrow());
+        }
+    }
+
     @Test void mainRunsTheReadQueryInAnIndependentJavaProcess() throws Exception {
         Path output = directory.resolve("matches-main.log");
         String executable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var process = new ProcessBuilder(executable, "-cp", System.getProperty("java.class.path"),
-                Main.class.getName(), "0", "http://127.0.0.1:" + source.port())
+                Main.class.getName(), "0", source.uri().toString())
                 .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
             var address = Pattern.compile("Matches service: (http://127\\.0\\.0\\.1:[0-9]+)");

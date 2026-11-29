@@ -1,0 +1,60 @@
+package software.ulpgc.chess.matchesservice;
+
+import io.javalin.Javalin;
+import org.junit.jupiter.api.Test;
+import software.ulpgc.chess.application.domain.model.Room;
+import software.ulpgc.chess.application.domain.model.User;
+import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCreator;
+
+import java.net.URI;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class HttpGameCreatorTest {
+    private static final String COORDINATOR_TOKEN = "test-matches-creation-key-0123456789";
+    private final User creator = new User("alice", "Recorded Alice");
+
+    @Test void aSuccessStatusWithAFalseOrMalformedConfirmationDoesNotCompleteCreation() {
+        var body = new AtomicReference<String>();
+        var source = Javalin.create(config -> config.routes.post("/internal/rooms",
+                context -> context.status(201).contentType("application/json").result(body.get()))).start("127.0.0.1", 0);
+        try (var games = new HttpGameCreator(originOf(source), COORDINATOR_TOKEN)) {
+            var codec = new RoomJsonCodec();
+            for (String response : List.of("{", codec.game(Room.create("OTHER", creator)),
+                    codec.game(Room.create("ABC123", new User("bob", creator.name()))),
+                    codec.game(Room.create("ABC123", new User(creator.id(), "Renamed Alice"))))) {
+                body.set(response);
+                assertThrows(IllegalStateException.class, () -> games.createOnce("creation-1", "ABC123", creator));
+            }
+        } finally { source.stop(); }
+    }
+
+    @Test void aFailedRequestIsNotRepeatedAndRedirectsAreNotFollowed() {
+        var requests = new AtomicInteger();
+        var redirects = new AtomicInteger();
+        var status = new AtomicInteger(503);
+        var source = Javalin.create(config -> {
+            config.routes.post("/internal/rooms", context -> {
+                requests.incrementAndGet();
+                context.status(status.get()).header("Location", "/unexpected");
+            });
+            config.routes.post("/unexpected", context -> redirects.incrementAndGet());
+        }).start("127.0.0.1", 0);
+        try (var games = new HttpGameCreator(originOf(source), COORDINATOR_TOKEN)) {
+            assertThrows(IllegalStateException.class, () -> games.createOnce("creation-1", "ABC123", creator));
+            assertEquals(1, requests.get());
+            status.set(307);
+            assertThrows(IllegalStateException.class, () -> games.createOnce("creation-1", "ABC123", creator));
+            assertEquals(2, requests.get());
+            assertEquals(0, redirects.get());
+        } finally { source.stop(); }
+    }
+
+    private URI originOf(Javalin source) {
+        return URI.create("http://127.0.0.1:" + source.port());
+    }
+}

@@ -94,7 +94,7 @@ class HttpGameReaderTest {
     }
 
     @Test void rejectsOriginsThatCouldChangeTheServiceBoundary() {
-        for (String origin : List.of("file:///tmp/games", "http://user@localhost", "http://localhost/games",
+        for (String origin : List.of("//localhost", "file:///tmp/games", "http://user@localhost", "http://localhost/games",
                 "http://localhost?target=other", "http://localhost#fragment"))
             assertThrows(IllegalArgumentException.class, () -> new HttpGameReader(URI.create(origin)));
     }

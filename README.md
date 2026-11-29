@@ -258,13 +258,13 @@ Compose still runs five containers. It does not run matches-service, and NGINX a
 the existing runtime images do not include this service. Match creation, joining, persistent coordination,
 creation-date queries and the historical match listing remain later steps.
 
-Verify the query and its source modules with:
+Verify the game adapters and their source modules with:
 
 ```bash
 mvn -pl matches-service -am test
 ```
 
-Thirteen new checks cover port substitution, code normalization, missing encounters, source failures,
+Thirteen query checks cover port substitution, code normalization, missing encounters, source failures,
 malformed data, distinct identifiers, promotion reconstruction, a stalled response body, waiting games,
 write rejection, SQLite read-only behavior, recovery and the Main running in an independent Java process.
 
@@ -508,9 +508,16 @@ including moves recorded since creation. Conflicts return `409`; invalid input r
 coordinator authentication `401`, oversized bodies `413`, unsupported content types `415` and unavailable
 storage `503`. The operation neither creates nor selects a browser session. It preserves the current Room
 aggregate and identifier mapping; separate game creation and participant assignment remain future work.
-NGINX does not route `/internal/rooms`, Compose does not configure this secret, and matches-service does
-not call this route yet. Its future caller must verify the acting player before asserting `playerId`; the
-service credential authenticates the coordinator, not an end user. No browser receives that credential.
+The matches-service adapter `HttpGameCreator` implements the `GameCreator` port against the direct
+game-service origin. It sends the supplied operation key and creator in one request and checks the
+returned room code and recorded White player before accepting the result. An HTTP `409` becomes a
+creation conflict. Other failures leave the outcome unconfirmed so a caller can retry with the same
+key and payload. Both game adapters share the JSON decoder and the HTTP response size and time limits.
+
+The creation adapter is exercised directly by integration tests. The matches-service entry point
+currently exposes queries. Wiring creation into it requires verifying the acting player before
+asserting `playerId`. Keep the coordinator credential in the server environment. NGINX routes the
+browser API and Compose leaves the internal creation endpoint disabled.
 
 `RoomRepository.save` is currently the persistence boundary for both the room and its complete move history. SQLite commits these values together and rolls back a failed write. `Main` injects that repository into the use cases. The HTTP server serializes operations within one process; the repository port currently provides no compare-and-set version or multi-process coordination guarantee. Running more game-service replicas therefore requires additional session and concurrency work.
 
@@ -583,7 +590,7 @@ Run the Java checks that do not require Docker from the repository root:
 mvn test
 ```
 
-The Java suites contain 247 cases: 242 without Docker and five opt-in deployment checks. This change passed the 229 cases in game-service and its upstream modules, including 24 internal-creation HTTP checks for coordinator authentication, unchanged browser sessions, keyed retries with history, conflicts, rejected input, transport limits and unavailable storage. The matches-service and Docker checks passed in the preceding verification. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The five Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login/profile/history recovery after recreating account and game containers. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
+The Java suites contain 250 cases, including five opt-in deployment checks. The matches-service reactor passed all 245 cases without Docker. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. The Docker checks passed in an earlier verification. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The five Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login/profile/history recovery after recreating account and game containers. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
 
 To verify the disconnection notice, set one browser window to Offline in its developer tools. Wait for the other player to see the notice, then restore the connection. Both players can continue with the same turn and move history.
 
