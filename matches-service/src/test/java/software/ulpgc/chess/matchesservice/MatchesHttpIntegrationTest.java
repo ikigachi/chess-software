@@ -15,6 +15,7 @@ import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCreator;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCreationApiHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
 
 import java.net.http.HttpClient;
@@ -32,6 +33,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MatchesHttpIntegrationTest {
     private static final String COORDINATOR_TOKEN = "test-matches-creation-key-0123456789";
+    private static final String GATEWAY_TOKEN = "test-game-gateway-key-0123456789abc";
+    private static final String CREATION_REQUEST = """
+            {"operationKey":"gateway-creation-1","code":"NEW003","playerId":"verified-player","name":"Recorded Guest"}
+            """;
     @TempDir Path directory;
     private final HttpClient client = HttpClient.newHttpClient();
     private SqliteDatabase database;
@@ -171,6 +176,58 @@ class MatchesHttpIntegrationTest {
             assertTrue(repository.findByCode("NEW002").isEmpty());
             assertEquals(played, repository.findByCode("NEW001").orElseThrow());
         }
+    }
+
+    @Test void theMatchBoundaryAcceptsAnActorFromTheTrustedGatewayAndConfirmsTheSameGameOnRetry() throws Exception {
+        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN);
+             var coordinator = startCoordinator(creator)) {
+            var first = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+            assertEquals(201, first.statusCode());
+            var result = JsonParser.parseString(first.body()).getAsJsonObject();
+            Room room = repository.findByCode("NEW003").orElseThrow();
+            assertEquals("NEW003", result.get("code").getAsString());
+            assertEquals(room.game().id(), result.get("gameId").getAsString());
+            assertEquals(new User("verified-player", "Recorded Guest"), room.white());
+            assertEquals(first.body(), sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST).body());
+            assertEquals(409, sendCreation(coordinator.uri(), GATEWAY_TOKEN,
+                    CREATION_REQUEST.replace("verified-player", "another-player")).statusCode());
+            assertEquals(room, repository.findByCode("NEW003").orElseThrow());
+            assertTrue(first.headers().firstValue("Set-Cookie").isEmpty());
+            assertEquals("no-store", first.headers().firstValue("Cache-Control").orElseThrow());
+        }
+    }
+
+    @Test void browserCredentialsAndTheReverseServiceCredentialCannotAssertAnActor() throws Exception {
+        assertEquals(404, sendCreation(matches.uri(), GATEWAY_TOKEN, CREATION_REQUEST).statusCode());
+        try (var coordinator = startCoordinator((key, code, creator) -> {
+            throw new AssertionError("An unauthorized or invalid request reached the game creator.");
+        })) {
+            var unauthenticated = sendCreation(coordinator.uri(), null, CREATION_REQUEST);
+            assertEquals(401, unauthenticated.statusCode());
+            assertEquals("Bearer realm=\"game-gateway\"", unauthenticated.headers().firstValue("WWW-Authenticate").orElseThrow());
+            assertEquals(401, sendCreation(coordinator.uri(), COORDINATOR_TOKEN, CREATION_REQUEST).statusCode());
+            assertEquals(401, sendCreation(coordinator.uri(), null, "{").statusCode());
+            assertEquals(400, sendCreation(coordinator.uri(), GATEWAY_TOKEN,
+                    CREATION_REQUEST.replace("\"verified-player\"", "123")).statusCode());
+            assertEquals(400, sendCreation(coordinator.uri(), GATEWAY_TOKEN, "{").statusCode());
+            assertTrue(repository.findByCode("NEW003").isEmpty());
+        }
+    }
+
+    private MatchesHttpServer startCoordinator(GameCreator creator) {
+        var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games),
+                new InternalMatchCreationApiHandler(GATEWAY_TOKEN, creator));
+        coordinator.start();
+        return coordinator;
+    }
+
+    private HttpResponse<String> sendCreation(URI coordinator, String token, String body) throws Exception {
+        var request = HttpRequest.newBuilder(coordinator.resolve("/internal/matches"))
+                .header("Content-Type", "application/json")
+                .header("Cookie", "regalia=browser-session; regalia-account=browser-token")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test void mainRunsTheReadQueryInAnIndependentJavaProcess() throws Exception {
