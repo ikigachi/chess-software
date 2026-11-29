@@ -2,4 +2,6 @@ import { startApp } from './app.js';
 import { RoomActions } from './room-actions.js';
 import { RoomApi } from './room-api.js';
 
-startApp(new RoomActions(new RoomApi()));
+let creationStorage;
+try { creationStorage = window.sessionStorage; } catch {}
+startApp(new RoomActions(new RoomApi(), creationStorage));

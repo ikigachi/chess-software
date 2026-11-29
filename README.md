@@ -458,7 +458,7 @@ statement inserts the room only if absent, acquiring the write lock before readi
 retries cannot overwrite existing history. Keys survive a restart, while the memory adapter retains them only
 for its own lifetime. Legacy rooms cannot be claimed by supplying a new key. This does not coordinate concurrent
 moves across service replicas. Public POST /games now exposes this path with an optional operation key;
-the frontend and matches-service do not submit keyed creation requests yet.
+the frontend now submits keyed creation requests; matches-service still performs read-only queries.
 
 For retryable HTTP creation, send `POST /games` with JSON such as:
 
@@ -478,8 +478,21 @@ or an occupied code belonging to a different creation returns `409`. Invalid cre
 invalid CSRF tokens `403`, expired account sessions `401` and unavailable storage `503`. Rejected requests
 preserve the selected room, viewer name and existing game. A failed key write also removes its room insert,
 allowing the same operation to be retried later. With no operationKey field, the original generated-code
-behavior remains available; such requests are separate creations. The browser controls will be connected in
-a later change.
+behavior remains available; such requests are separate creations. The browser controls use the keyed mode described next.
+
+The **Create a room** button now prepares one operation key, a six-character code and the original encounter
+name. `RoomActions` saves that request, including its player identifier, in the tab's session storage before
+submitting it through `RoomApi`. Passwords, guest credentials, account bearer tokens and CSRF tokens are not
+stored in that record. A retry first loads the current player session and uses its fresh CSRF token. It sends
+the original creation fields and checks the returned room and player before clearing the saved request.
+
+After an uncertain result, **Retry creating room** recovers the same creation, including after a page reload.
+A successful read of the current board alone does not clear the retry: the keyed creation still confirms the
+operation. Name editing, joining and moves remain disabled while that confirmation is pending. A different
+player cannot replay the saved request. Rejected requests show the server error and offer **Discard retry**
+before editing the details. Discarding clears only the tab's retry record; it does not delete any saved room.
+Closing the tab ends its session-storage lifetime. Creation requires available session storage; a storage
+failure before saving the request prevents an untracked POST. Other room operations use their existing API.
 
 `RoomRepository.save` is currently the persistence boundary for both the room and its complete move history. SQLite commits these values together and rolls back a failed write. `Main` injects that repository into the use cases. The HTTP server serializes operations within one process; the repository port currently provides no compare-and-set version or multi-process coordination guarantee. Running more game-service replicas therefore requires additional session and concurrency work.
 
@@ -554,13 +567,13 @@ The Java suites contain 223 cases: 218 without Docker and five opt-in deployment
 
 To verify the disconnection notice, set one browser window to Offline in its developer tools. Wait for the other player to see the notice, then restore the connection. Both players can continue with the same turn and move history.
 
-Run the thirteen frontend interaction and HTTP adapter tests with Node.js 24:
+Run the twenty-two frontend interaction and HTTP adapter tests with Node.js 24:
 
 ```bash
 node --test chess-frontend/src/test/javascript/*.test.mjs
 ```
 
-Seven account checks cover control-session recovery, CSRF rotation shared with game writes, public request contracts, malformed metadata, expired access, lost acknowledgements and stale synchronization. Six profile checks cover profile responses without board data, explicit profile writes, separate encounter names, lost acknowledgements, rejected names and stale background responses. Browser checks cover registration, wrong-password rejection, sign-out, sign-in from another cookie context, account deactivation observed by another session, saved board and history during access loss, authentication failure and recovery, desktop and 390-pixel mobile layouts, saving and reloading a profile, preserving an edited encounter name and historical participants, rejecting a blank name, recovering after a player-service restart and the mobile layout.
+Nine creation checks cover lost acknowledgements, reload recovery, current CSRF tokens, actor changes, explicit discard, unavailable or malformed storage, cleanup failures, concurrent clicks and mismatched confirmations. Seven account checks cover control-session recovery, CSRF rotation shared with game writes, public request contracts, malformed metadata, expired access, lost acknowledgements and stale synchronization. Six profile checks cover profile responses without board data, explicit profile writes, separate encounter names, lost acknowledgements, rejected names and stale background responses. A separate temporary deployment with a discarded creation acknowledgement verified retry after reload, recovery of the same room code, explicit discard without deleting the saved room, reopening that room and the mobile layout. Browser checks also cover registration, wrong-password rejection, sign-out, sign-in from another cookie context, account deactivation observed by another session, saved board and history during access loss, authentication failure and recovery, desktop and 390-pixel mobile layouts, saving and reloading a profile, preserving an edited encounter name and historical participants, rejecting a blank name, recovering after a player-service restart and the mobile layout.
 
 With Docker running, enable the five Java deployment checks:
 

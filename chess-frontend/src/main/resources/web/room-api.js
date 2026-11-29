@@ -74,7 +74,7 @@ export class RoomApi {
     if (action === 'move' && !fields.code) throw new Error('Enter the room code.');
     if (action === 'create' || action === 'move') {
       const path = action === 'create' ? '/games' : `/games/${encodeURIComponent(fields.code)}`;
-      const body = action === 'create' ? { name: fields.name }
+      const body = action === 'create' ? { name: fields.name, operationKey: fields.operationKey, code: fields.code }
         : { from: fields.from, to: fields.to, promotion: fields.promotion };
       await this.#request(path, {
         method: action === 'create' ? 'POST' : 'PUT',

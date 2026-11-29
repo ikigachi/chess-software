@@ -1,12 +1,45 @@
+const CREATION_KEY = 'regalia.pending-creation';
+
 export class RoomActions {
   #service;
   #performing = false;
   #synchronizing = false;
   #actionVersion = 0;
   #syncFailed = false;
+  #creationStorage;
+  #pendingCreation;
+  #creationUnreadable = false;
 
-  constructor(service) {
+  constructor(service, creationStorage) {
     this.#service = service;
+    this.#creationStorage = creationStorage;
+    try {
+      const saved = creationStorage?.getItem(CREATION_KEY);
+      if (saved != null) {
+        const request = JSON.parse(saved);
+        if (typeof request?.name !== 'string' || !request.name.trim() ||
+            typeof request.playerId !== 'string' || !request.playerId ||
+            typeof request.operationKey !== 'string' || !request.operationKey.trim() || request.operationKey.length > 128 ||
+            typeof request.code !== 'string' || !/^[A-Z0-9_-]{1,30}$/.test(request.code)) throw new Error();
+        this.#pendingCreation = request;
+      }
+    } catch { this.#creationUnreadable = true; }
+  }
+
+  get pendingCreation() {
+    if (this.#creationUnreadable) return { unreadable: true };
+    const request = this.#pendingCreation;
+    return request ? { name: request.name, playerId: request.playerId } : undefined;
+  }
+
+  discardCreationRetry() {
+    if (this.#performing) return false;
+    try { this.#creationStorage?.removeItem(CREATION_KEY); }
+    catch { throw new Error('Cannot discard the saved retry. Check browser session storage and try again.'); }
+    this.#pendingCreation = undefined;
+    this.#creationUnreadable = false;
+    this.#actionVersion++;
+    return true;
   }
 
   async load() {
@@ -34,7 +67,39 @@ export class RoomActions {
   }
 
   async perform(action, fields = {}) {
-    return this.#performOperation(() => this.#service.action(action, fields));
+    return this.#performOperation(() => action === 'create' ? this.#createRoom(fields) : this.#service.action(action, fields));
+  }
+
+  async #createRoom(fields) {
+    if (this.#creationUnreadable) throw new Error('Discard the unreadable retry before creating another room.');
+    const current = await this.#service.state();
+    const playerId = current?.viewer?.id;
+    if (typeof playerId !== 'string' || !playerId) throw new Error('Check your player session before creating a room.');
+    if (this.#pendingCreation && this.#pendingCreation.playerId !== playerId) {
+      const error = new Error('This creation belongs to another player. Check your session before continuing.');
+      error.requiresSessionCheck = true;
+      throw error;
+    }
+    if (!this.#pendingCreation) {
+      if (typeof fields.name !== 'string' || !fields.name.trim()) throw new Error('Enter your name before creating a room.');
+      const operationKey = crypto.randomUUID();
+      const request = { name: fields.name, playerId, operationKey, code: operationKey.slice(0, 6).toUpperCase() };
+      try { this.#creationStorage.setItem(CREATION_KEY, JSON.stringify(request)); }
+      catch { throw new Error('Cannot save the room request in this tab. Check browser session storage before creating a room.'); }
+      this.#pendingCreation = request;
+    }
+    const request = this.#pendingCreation;
+    const next = await this.#service.action('create', { name: request.name, operationKey: request.operationKey, code: request.code });
+    if (next?.room?.code !== request.code || next.viewer?.id !== playerId || next.room.white?.id !== playerId)
+      throw new Error('The room creation could not be confirmed. Retry the same creation before starting another.');
+    this.#clearConfirmedCreation();
+    return next;
+  }
+
+  #clearConfirmedCreation() {
+    try { this.#creationStorage.removeItem(CREATION_KEY); }
+    catch { throw new Error('The room is saved, but its retry could not be cleared. Check browser session storage.'); }
+    this.#pendingCreation = undefined;
   }
 
   async loadPlayerProfile() {
@@ -58,7 +123,7 @@ export class RoomActions {
   }
 
   async recoverAfter(action) {
-    if (action !== 'move') return;
+    if (action !== 'move' && action !== 'create') return;
     try {
       return await this.load();
     } catch {}

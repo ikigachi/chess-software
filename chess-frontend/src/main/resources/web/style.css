@@ -727,6 +727,17 @@ h1 {
   text-transform:uppercase;
   letter-spacing:1px
 }
+#creation-retry {
+  margin:0 22px 16px;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:3px
+}
+#creation-status {
+  font-size:11px;
+  line-height:1.7;
+  color:var(--muted)
+}
 .button {
   display:flex;
   align-items:center;

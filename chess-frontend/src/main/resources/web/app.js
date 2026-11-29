@@ -14,6 +14,8 @@ let roomNameEdited = false;
 let accountSession;
 let accountBlocked = true;
 let accountNeedsReload = true;
+let pendingCreation;
+let creationRejected = false;
 
 function notify(message, error = false) {
   const notice = find('#notice');
@@ -31,6 +33,18 @@ function setBusy(value) {
   find('#profile-name').disabled = value || accountBlocked || profileNeedsReload;
   find('#reload-profile').disabled = value || accountBlocked || !snapshot.viewer;
   roomForm.querySelectorAll('button, input').forEach(element => { element.disabled = value || accountBlocked; });
+  const anotherPlayer = pendingCreation?.playerId && snapshot.viewer && pendingCreation.playerId !== snapshot.viewer.id;
+  find('#creation-retry').hidden = !pendingCreation;
+  find('#create-room').firstChild.textContent = pendingCreation ? 'Retry creating room ' : 'Create a room ';
+  find('#create-room').disabled = value || accountBlocked || Boolean(pendingCreation?.unreadable || anotherPlayer || (pendingCreation && creationRejected));
+  for (const selector of ['#player-name', '#room-code', '#join-room'])
+    find(selector).disabled = value || accountBlocked || Boolean(pendingCreation);
+  find('#discard-creation').disabled = value;
+  find('#creation-status').textContent = !pendingCreation ? '' : pendingCreation.unreadable
+    ? 'The saved retry cannot be read. Discard it before creating another room.'
+    : anotherPlayer ? 'This retry belongs to another player. Sign in as that player or discard the retry.'
+      : creationRejected ? 'Creation was rejected. Discard this retry before changing the details.'
+        : 'The first room may already be saved. Retry to recover it, or discard this retry before creating another room.';
   find('#leave-room').disabled = value || accountBlocked;
   find('#account-form').querySelectorAll('button, input').forEach(element => { element.disabled = value || accountNeedsReload; });
   find('#deactivation-form').querySelectorAll('button, input').forEach(element => {
@@ -40,7 +54,7 @@ function setBusy(value) {
 }
 
 function boardLocked() {
-  return busy || accountBlocked || gameFinished(snapshot?.room);
+  return busy || accountBlocked || Boolean(pendingCreation) || gameFinished(snapshot?.room);
 }
 
 function gameFinished(room) {
@@ -141,8 +155,9 @@ function renderBoard() {
   }
   board.replaceChildren(squares);
   board.setAttribute('aria-label', accountBlocked ? 'Saved chess position. Check your session to continue.'
-    : finished ? 'Final chess position' : 'Select a piece and its destination');
-  find('#board-hint').textContent = accountBlocked ? 'Sign in or check your session to continue.' : finished ? 'Game over.'
+    : pendingCreation ? 'Chess position. Confirm the room creation to continue.' : finished ? 'Final chess position' : 'Select a piece and its destination');
+  find('#board-hint').textContent = accountBlocked ? 'Sign in or check your session to continue.'
+    : pendingCreation ? 'Confirm the room creation before making moves.' : finished ? 'Game over.'
     : selected ? `Selected piece: ${selected}. Choose a destination square.`
       : !room ? 'Your next great move starts here.'
         : room.black ? 'Select a piece, then its destination.' : 'Share your room code to get started.';
@@ -190,7 +205,8 @@ function render() {
   find('#room-code-display').textContent = room?.code || '';
   find('#room-description').textContent = room?.black ? 'Two players, one game. Moves update automatically.'
     : 'Waiting for your opponent. Share this code.';
-  if (!roomNameEdited) {
+  if (pendingCreation?.name) find('#player-name').value = pendingCreation.name;
+  else if (!roomNameEdited) {
     const name = savedProfile?.name || snapshot.viewer?.name || 'Guest';
     find('#player-name').value = name === 'Guest' ? '' : name;
   }
@@ -263,7 +279,7 @@ async function reloadAccountSession(actions) {
 }
 
 async function handleAuthorizationFailure(actions, error) {
-  if (error.status !== 401) return false;
+  if (error.status !== 401 && !error.requiresSessionCheck) return false;
   accountBlocked = true;
   selected = null;
   if (promotionDialog.open) promotionDialog.close();
@@ -377,6 +393,7 @@ async function performAction(actions, action, fields) {
     if (action === 'join') showPanel('moves');
     notify(positionMessage(snapshot.room) || actionMessage(action, fields));
   } catch (error) {
+    if (action === 'create') creationRejected = error.status === 400 || error.status === 409;
     notify(error.message, true);
     if (await handleAuthorizationFailure(actions, error)) return;
     const recovered = await actions.recoverAfter(action);
@@ -385,7 +402,13 @@ async function performAction(actions, action, fields) {
       selected = null;
       render();
     }
-  } finally { setBusy(false); }
+  } finally {
+    if (action === 'create') {
+      pendingCreation = actions.pendingCreation;
+      render();
+    }
+    setBusy(false);
+  }
 }
 
 function actionMessage(action, fields) {
@@ -471,6 +494,7 @@ async function initialize(actions) {
 }
 
 export function startApp(actions) {
+  pendingCreation = actions.pendingCreation;
   const perform = (action, fields) => performAction(actions, action, fields);
   const synchronize = () => syncState(actions);
 
@@ -481,6 +505,17 @@ export function startApp(actions) {
     perform(event.submitter?.value || 'create', fields);
   });
   find('#player-name').addEventListener('input', () => { roomNameEdited = true; });
+  find('#discard-creation').addEventListener('click', () => {
+    if (busy) return;
+    try {
+      if (!actions.discardCreationRetry()) return;
+      pendingCreation = undefined;
+      creationRejected = false;
+      render();
+      notify('Retry discarded. Any room already created remains saved.');
+    } catch (error) { notify(error.message, true); }
+    setBusy(false);
+  });
   profileForm.addEventListener('submit', (event) => {
     event.preventDefault();
     savePlayerProfile(actions);
