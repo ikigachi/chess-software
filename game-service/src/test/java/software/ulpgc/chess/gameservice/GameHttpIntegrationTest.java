@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.ports.MatchCreator;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.usecases.*;
@@ -33,6 +34,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -55,6 +58,10 @@ class GameHttpIntegrationTest {
     }
 
     private <R extends RoomRepository & RoomCreationStore> void start(R repository, Clock clock) throws Exception {
+        start(repository, clock, null);
+    }
+
+    private <R extends RoomRepository & RoomCreationStore> void start(R repository, Clock clock, MatchCreator matches) throws Exception {
         playerServer = createPlayerHttpServer(0);
         playerServer.start();
         playerIdentity = new HttpPlayerService(playerServer.uri());
@@ -67,7 +74,7 @@ class GameHttpIntegrationTest {
                 new MoveUseCase(repository), sessions, new RoomJsonCodec());
         server = new GameHttpServer(0, api,
                 new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), rooms,
-                        new MoveUseCase(repository), sessions, new RoomJsonCodec()),
+                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerIdentity, playerIdentity), sessions, new RoomJsonCodec()),
                 new BrowserAccountApiHandler(accountAccess, sessions));
         server.start();
@@ -94,6 +101,42 @@ class GameHttpIntegrationTest {
 
     private HttpResponse<String> get(HttpClient client, String path) throws Exception {
         return client.send(HttpRequest.newBuilder(server.uri().resolve(path)).GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test void delayedCoordinatedCreationDoesNotReplaceANewerRoomSelection() throws Exception {
+        stop();
+        var repository = new InMemoryRoomRepository();
+        var called = new CountDownLatch(1);
+        var confirm = new CompletableFuture<Void>();
+        start(repository, Clock.systemUTC(), (key, code, creator) -> {
+            called.countDown();
+            confirm.join();
+            return new CreateRoomOnceUseCase(repository).execute(key, code, creator).game().id();
+        });
+        String token = token(white);
+        String json = """
+                {"token":"%s","name":"Waiting Alice","operationKey":"creation-1","code":"LATE01"}
+                """.formatted(token);
+        var pendingCreation = white.sendAsync(HttpRequest.newBuilder(server.uri().resolve("/games"))
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        try {
+            assertTrue(called.await(5, TimeUnit.SECONDS));
+            var otherCreation = white.sendAsync(HttpRequest.newBuilder(server.uri().resolve("/api/action"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(FormData.encode(Map.of(
+                            "token", token, "action", "create", "name", "Current Alice")))).build(),
+                    HttpResponse.BodyHandlers.ofString()).get(5, TimeUnit.SECONDS);
+            assertEquals(200, otherCreation.statusCode());
+            String selected = data(otherCreation).getAsJsonObject("room").get("code").getAsString();
+            confirm.complete(null);
+
+            assertEquals(503, pendingCreation.get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(selected, data(get(white, "/api/state")).getAsJsonObject("room").get("code").getAsString());
+            assertEquals(200, get(white, "/games/LATE01").statusCode());
+        } finally {
+            confirm.complete(null);
+        }
     }
 
     private HttpResponse<String> post(HttpClient client, Map<String, String> fields) throws Exception {

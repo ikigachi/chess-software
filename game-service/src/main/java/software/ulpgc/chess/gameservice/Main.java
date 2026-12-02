@@ -18,20 +18,32 @@ public class Main {
         RoomJsonCodec codec = new RoomJsonCodec();
         CreateRoomUseCase create = new CreateRoomUseCase(repository);
         MoveUseCase move = new MoveUseCase(repository);
+        String coordinatorToken = System.getenv("REGALIA_MATCHES_TOKEN");
+        String gatewayToken = System.getenv("REGALIA_GAME_GATEWAY_TOKEN");
+        String matchesOrigin = System.getenv("REGALIA_MATCHES_ORIGIN");
+        if (matchesOrigin != null && (coordinatorToken == null || coordinatorToken.equals(gatewayToken)))
+            throw new IllegalArgumentException("Match creation needs separate gateway and coordinator tokens.");
         HttpPlayerService players = new HttpPlayerService(URI.create(args.length > 2 ? args[2] : "http://127.0.0.1:8082"));
         var accountServices = new HttpAccountServices(URI.create(args.length > 4 ? args[4] : "http://127.0.0.1:8083"),
                 URI.create(args.length > 5 ? args[5] : "http://127.0.0.1:8084"));
+        HttpMatchCreator matches;
+        try {
+            matches = matchesOrigin == null ? null : new HttpMatchCreator(URI.create(matchesOrigin), gatewayToken);
+        } catch (Exception exception) {
+            players.close();
+            accountServices.close();
+            throw exception;
+        }
         try {
             var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
             BrowserSessions sessions = new BrowserSessions(players, accountAccess);
             RoomApiHandler api = new RoomApiHandler(create, get, enter, move, sessions, codec);
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);
-            String coordinatorToken = System.getenv("REGALIA_MATCHES_TOKEN");
             var internalCreation = coordinatorToken == null ? null
                     : new InternalRoomCreationApiHandler(coordinatorToken, createOnce, codec);
             GameHttpServer server = new GameHttpServer(port, api,
-                    new GameApiHandler(create, createOnce, get, move, sessions, codec), profiles,
+                    new GameApiHandler(create, createOnce, get, move, sessions, codec, matches), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), internalCreation);
             try {
                 server.start(args.length > 3 ? args[3] : "127.0.0.1");
@@ -43,11 +55,13 @@ public class Main {
                 server.close();
                 players.close();
                 accountServices.close();
+                if (matches != null) matches.close();
             }));
             System.out.println("Game service: " + server.uri());
         } catch (Exception exception) {
             players.close();
             accountServices.close();
+            if (matches != null) matches.close();
             throw exception;
         }
     }

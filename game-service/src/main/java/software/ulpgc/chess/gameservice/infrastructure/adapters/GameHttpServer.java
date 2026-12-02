@@ -2,6 +2,7 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import io.javalin.Javalin;
 import io.javalin.http.MethodNotAllowedResponse;
+import io.javalin.http.HandlerType;
 import io.javalin.http.NotFoundResponse;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
 
@@ -9,6 +10,7 @@ import java.net.URI;
 import java.util.Objects;
 
 public final class GameHttpServer implements AutoCloseable {
+    private static final String GAMES_PATH = "/games";
     private final Javalin server;
     private final int port;
 
@@ -24,14 +26,14 @@ public final class GameHttpServer implements AutoCloseable {
         Objects.requireNonNull(profiles);
         Objects.requireNonNull(accounts);
         this.port = port;
+        Object roomLock = new Object();
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
-            config.router.handlerWrapper(endpoint -> context -> {
-                synchronized (rooms) {
-                    endpoint.handler.handle(context);
-                }
-            });
+            config.router.handlerWrapper(endpoint -> endpoint.method == HandlerType.POST && GAMES_PATH.equals(endpoint.path)
+                    ? endpoint.handler : context -> {
+                        synchronized (roomLock) { endpoint.handler.handle(context); }
+                    });
             config.routes.get("/api/state", rooms);
             config.routes.post("/api/action", rooms);
             config.routes.get("/api/profile", profiles);
@@ -43,7 +45,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.delete("/api/accounts/current", accounts::deactivateAccount);
             config.routes.get("/games/{id}", games::retrieve);
             config.routes.put("/games/{id}", games::move);
-            config.routes.post("/games", games::create);
+            config.routes.post(GAMES_PATH, context -> games.create(context, roomLock));
             if (internalCreation != null) config.routes.post("/internal/rooms", internalCreation::create);
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));

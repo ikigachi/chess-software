@@ -4,10 +4,14 @@ import software.ulpgc.chess.application.domain.model.Room;
 
 public record RoomCreation(String operationKey, Room room) {
     public RoomCreation {
-        if (operationKey == null || operationKey.isBlank() || operationKey.length() > 128)
-            throw new IllegalArgumentException("Enter an operation key between 1 and 128 characters.");
+        requireOperationKey(operationKey);
         if (room == null || room.black() != null || !room.game().moves().isEmpty())
             throw new IllegalArgumentException("Creation requires a waiting room with its initial game.");
+    }
+
+    public static void requireOperationKey(String operationKey) {
+        if (operationKey == null || operationKey.isBlank() || operationKey.length() > 128)
+            throw new IllegalArgumentException("Enter an operation key between 1 and 128 characters.");
     }
 
     public void validateStoredRoom(Room stored) {

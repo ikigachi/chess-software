@@ -34,6 +34,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "regalia.docker.tests", matches = "true")
 class DockerDeploymentIntegrationTest {
     private final String projectName = "regalia-test-" + UUID.randomUUID().toString().substring(0, 8);
+    private final String coordinatorToken = UUID.randomUUID().toString();
+    private final String gatewayToken = UUID.randomUUID().toString();
     private Path repositoryRoot;
     private Path logDirectory;
     private URI origin;
@@ -172,6 +174,45 @@ class DockerDeploymentIntegrationTest {
         }
     }
 
+    @Test void createsAndRetriesTheBrowserRoomThroughMatchesService() throws Exception {
+        try (var white = newBrowser(); var black = newBrowser()) {
+            var whiteState = loadState(white);
+            var blackState = loadState(black);
+            String code = "COORD01";
+            String key = UUID.randomUUID().toString();
+            Map<String, String> creation = Map.of("name", "Coordinated Alice", "code", code, "operationKey", key,
+                    "token", whiteState.get("token").getAsString(), "playerId", "untrusted-player");
+            runCompose("stop", "matches-service");
+            try {
+                readJsonResponse(sendJson(white, "/games", "POST", creation), 503);
+                assertEquals(whiteState, loadState(white));
+                assertEquals(404, send(white, "/games/" + code, "GET", null).statusCode());
+            } finally {
+                runCompose("start", "matches-service");
+            }
+
+            var created = awaitCoordinatedCreation(white, creation);
+            assertEquals("/games/" + code, created.headers().firstValue("Location").orElseThrow());
+            var room = readJsonResponse(created, 201).getAsJsonObject("room");
+            assertEquals(code, room.get("code").getAsString());
+            assertEquals(whiteState.getAsJsonObject("viewer").get("id"), room.getAsJsonObject("white").get("id"));
+            assertEquals(room, loadState(white).get("room"));
+            assertEquals(404, send(white, "/internal/matches", "POST", "{}").statusCode());
+            assertEquals(404, send(white, "/internal/rooms", "POST", "{}").statusCode());
+            String blackToken = blackState.get("token").getAsString();
+            assertEquals(blackState, loadState(black));
+            readJsonResponse(sendJson(black, "/games", "POST", Map.of(
+                    "name", "Coordinated Alice", "code", code, "operationKey", key, "token", blackToken)), 409);
+
+            joinRoom(black, code, blackToken, "Coordinated Bob");
+            var played = recordMove(white, code, whiteState.get("token").getAsString(), "e2", "e4");
+            runCompose("up", "-d", "--no-deps", "--force-recreate", "matches-service");
+            var recovered = readJsonResponse(awaitCoordinatedCreation(white, creation), 201);
+            assertEquals(played.get("room"), recovered.get("room"));
+            assertEquals(1, recovered.getAsJsonObject("room").getAsJsonArray("moves").size());
+        }
+    }
+
     @Test void returnsJsonWhenTheGameServiceIsStoppedOrDoesNotRespond() throws Exception {
         try (var browser = newBrowser()) {
             runCompose("stop", "game-service");
@@ -277,6 +318,8 @@ class DockerDeploymentIntegrationTest {
         var builder = new ProcessBuilder(command).directory(repositoryRoot.toFile())
                 .redirectErrorStream(true).redirectOutput(output.toFile());
         builder.environment().put("REGALIA_PORT", Integer.toString(origin.getPort()));
+        builder.environment().put("REGALIA_MATCHES_TOKEN", coordinatorToken);
+        builder.environment().put("REGALIA_GAME_GATEWAY_TOKEN", gatewayToken);
         Process process = builder.start();
         try {
             assertTrue(process.waitFor(5, TimeUnit.MINUTES), "Docker command timed out. See " + output);
@@ -297,6 +340,17 @@ class DockerDeploymentIntegrationTest {
             }
         }
         fail("The Docker game service did not become available. See " + logDirectory);
+    }
+
+    private HttpResponse<String> awaitCoordinatedCreation(HttpClient browser, Map<String, String> creation) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        HttpResponse<String> response;
+        do {
+            response = sendJson(browser, "/games", "POST", creation);
+            if (response.statusCode() != 503) return response;
+            Thread.sleep(200);
+        } while (System.nanoTime() < deadline);
+        return response;
     }
 
     private HttpClient newBrowser() {

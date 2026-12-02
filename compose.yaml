@@ -1,5 +1,9 @@
 name: regalia
 
+x-room-creation-tokens: &room-creation-tokens
+  REGALIA_MATCHES_TOKEN: "${REGALIA_MATCHES_TOKEN:?Set REGALIA_MATCHES_TOKEN}"
+  REGALIA_GAME_GATEWAY_TOKEN: "${REGALIA_GAME_GATEWAY_TOKEN:?Set REGALIA_GAME_GATEWAY_TOKEN}"
+
 services:
   player-service:
     build:
@@ -16,8 +20,21 @@ services:
       - player-service
       - register-service
       - authentication-service
+    environment:
+      <<: *room-creation-tokens
+      REGALIA_MATCHES_ORIGIN: "http://matches-service:8085"
     volumes:
       - rooms-data:/data
+
+  matches-service:
+    build:
+      context: .
+      target: matches-service
+    depends_on:
+      - game-service
+    environment: *room-creation-tokens
+    volumes:
+      - matches-data:/data
 
   register-service:
     build:
@@ -47,6 +64,7 @@ services:
       NGINX_ENVSUBST_FILTER: "^GAME_SERVICE_ORIGIN$$"
     depends_on:
       - game-service
+      - matches-service
     volumes:
       - ./infrastructure/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./chess-frontend/src/main/resources/web:/usr/share/nginx/html:ro
@@ -55,3 +73,4 @@ volumes:
   players-data:
   rooms-data:
   accounts-data:
+  matches-data:

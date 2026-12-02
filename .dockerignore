@@ -24,3 +24,5 @@
 !chess-frontend/pom.xml
 !matches-service/
 !matches-service/pom.xml
+!matches-service/src/
+!matches-service/src/**

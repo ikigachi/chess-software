@@ -1,7 +1,7 @@
 FROM maven:3.10.0-eclipse-temurin-27@sha256:3175c44b207d6698aecb9bbb5bf285b5b4efcf7f567d6f65d88cd218276a6ab2 AS build
 WORKDIR /workspace
 COPY . .
-RUN mvn -B -ntp -pl player-service,game-service,register-service,authentication-service -am -DskipTests package org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/dependency
+RUN mvn -B -ntp -pl player-service,game-service,register-service,authentication-service,matches-service -am -DskipTests package org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/dependency
 
 FROM eclipse-temurin:27-jre@sha256:acfb350b50e707addf3dcbb47f7052d1882d1e5f1670ce838a9c7838d82d4fe5 AS runtime
 WORKDIR /app
@@ -31,3 +31,9 @@ COPY --from=build /workspace/authentication-service/target/classes /app/classes
 COPY --from=build /workspace/authentication-service/target/dependency /app/lib
 ENTRYPOINT ["java", "-cp", "/app/classes:/app/lib/*", "software.ulpgc.chess.authenticationservice.Main"]
 CMD ["8084", "/data/accounts.sqlite", "0.0.0.0"]
+
+FROM runtime AS matches-service
+COPY --from=build /workspace/matches-service/target/classes /app/classes
+COPY --from=build /workspace/matches-service/target/dependency /app/lib
+ENTRYPOINT ["java", "-cp", "/app/classes:/app/lib/*", "software.ulpgc.chess.matchesservice.Main"]
+CMD ["8085", "http://game-service:8081", "0.0.0.0", "/data/matches.sqlite"]
