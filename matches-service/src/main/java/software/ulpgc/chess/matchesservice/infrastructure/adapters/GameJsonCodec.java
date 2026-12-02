@@ -18,6 +18,14 @@ final class GameJsonCodec {
         return gson.toJson(new CreationRequest(operationKey, code, creator.id(), creator.name()));
     }
 
+    String writeEntryRequest(String code, User player) {
+        return gson.toJson(new EntryRequest(code, player.id(), player.name()));
+    }
+
+    String readErrorMessage(byte[] body) throws IOException {
+        return readRequiredString(gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class), "message");
+    }
+
     Room readRoom(byte[] body) throws IOException {
         return readRoom(gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class));
     }
@@ -66,4 +74,5 @@ final class GameJsonCodec {
     }
 
     private record CreationRequest(String operationKey, String code, String playerId, String name) {}
+    private record EntryRequest(String code, String playerId, String name) {}
 }

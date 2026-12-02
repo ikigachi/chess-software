@@ -25,20 +25,23 @@ public final class MatchesHttpServer implements AutoCloseable {
         this(port, matches, null);
     }
 
-    public MatchesHttpServer(int port, GetMatchUseCase matches, InternalMatchCreationApiHandler creation) {
+    public MatchesHttpServer(int port, GetMatchUseCase matches, InternalMatchCommandsHandler commands) {
         this.port = port;
         this.matches = Objects.requireNonNull(matches);
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
             config.routes.get("/matches/{code}", this::retrieveMatch);
-            if (creation != null) config.routes.post(InternalMatchCreationApiHandler.PATH, creation::create);
+            if (commands != null) {
+                config.routes.post(InternalMatchCommandsHandler.CREATION_PATH, commands::create);
+                if (commands.canEnterMatches()) config.routes.post(InternalMatchCommandsHandler.ENTRY_PATH, commands::enter);
+            }
             config.routes.exception(MatchCreationStore.CreationConflict.class, (exception, context) ->
                     sendError(context, 409, exception.getMessage()));
             config.routes.exception(IllegalArgumentException.class, (exception, context) ->
                     sendError(context, 400, exception.getMessage()));
             config.routes.exception(IllegalStateException.class, (exception, context) -> {
-                String message = InternalMatchCreationApiHandler.PATH.equals(context.path())
+                String message = InternalMatchCommandsHandler.CREATION_PATH.equals(context.path())
                         ? "Match creation could not be confirmed. Retry the same request."
                         : "Game service is unavailable. Try again later.";
                 sendError(context, 503, message);
@@ -46,7 +49,9 @@ public final class MatchesHttpServer implements AutoCloseable {
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     sendError(context, 404, "Not found"));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
-                context.header("Allow", InternalMatchCreationApiHandler.PATH.equals(context.path()) ? "POST" : "GET");
+                boolean command = InternalMatchCommandsHandler.CREATION_PATH.equals(context.path())
+                        || InternalMatchCommandsHandler.ENTRY_PATH.equals(context.path());
+                context.header("Allow", command ? "POST" : "GET");
                 sendError(context, 405, "Method not allowed");
             });
             config.routes.exception(Exception.class, (exception, context) ->

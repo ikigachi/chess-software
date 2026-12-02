@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
-import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCreator;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCommands;
 
 import java.net.URI;
 import java.util.List;
@@ -22,7 +22,7 @@ class HttpGameCreatorTest {
         var body = new AtomicReference<String>();
         var source = Javalin.create(config -> config.routes.post("/internal/rooms",
                 context -> context.status(201).contentType("application/json").result(body.get()))).start("127.0.0.1", 0);
-        try (var games = new HttpGameCreator(originOf(source), COORDINATOR_TOKEN)) {
+        try (var games = new HttpGameCommands(originOf(source), COORDINATOR_TOKEN)) {
             var codec = new RoomJsonCodec();
             for (String response : List.of("{", codec.game(Room.create("OTHER", creator)),
                     codec.game(Room.create("ABC123", new User("bob", creator.name()))),
@@ -44,7 +44,7 @@ class HttpGameCreatorTest {
             });
             config.routes.post("/unexpected", context -> redirects.incrementAndGet());
         }).start("127.0.0.1", 0);
-        try (var games = new HttpGameCreator(originOf(source), COORDINATOR_TOKEN)) {
+        try (var games = new HttpGameCommands(originOf(source), COORDINATOR_TOKEN)) {
             assertThrows(IllegalStateException.class, () -> games.createOnce("creation-1", "ABC123", creator));
             assertEquals(1, requests.get());
             status.set(307);

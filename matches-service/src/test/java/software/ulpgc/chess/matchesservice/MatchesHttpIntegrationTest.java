@@ -13,10 +13,11 @@ import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
+import software.ulpgc.chess.matchesservice.application.usecases.EnterMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
-import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCreator;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCommands;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
-import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCreationApiHandler;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCommandsHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
@@ -72,12 +73,13 @@ class MatchesHttpIntegrationTest {
         var create = new CreateRoomUseCase(repository);
         var createOnce = new CreateRoomOnceUseCase(repository);
         var move = new MoveUseCase(repository);
-        var rooms = new RoomApiHandler(create, get, new EnterRoomUseCase(get, new JoinRoomUseCase(repository)), move, sessions, codec);
+        var enter = new EnterRoomUseCase(get, new JoinRoomUseCase(repository));
+        var rooms = new RoomApiHandler(create, get, enter, move, sessions, codec);
         var handler = new GameApiHandler(create, createOnce, get, move, sessions, codec);
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
                 credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);
         source = new GameHttpServer(0, rooms, handler, profiles, new BrowserAccountApiHandler(access, sessions),
-                new InternalRoomCreationApiHandler(COORDINATOR_TOKEN, createOnce, codec));
+                new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter));
         source.start();
         games = new HttpGameReader(source.uri());
         matches = new MatchesHttpServer(0, new GetMatchUseCase(games));
@@ -165,11 +167,11 @@ class MatchesHttpIntegrationTest {
 
     @Test void theCreationAdapterCanRetryAgainstGameServiceWithoutReplacingTheRoomOrItsMoves() {
         var creator = new User("creator-id", "Recorded Álix");
-        try (var unavailable = new HttpGameCreator(source.uri(), "test-matches-invalid-key-0123456789")) {
+        try (var unavailable = new HttpGameCommands(source.uri(), "test-matches-invalid-key-0123456789")) {
             assertThrows(IllegalStateException.class, () -> unavailable.createOnce("creation-1", "NEW001", creator));
             assertTrue(repository.findByCode("NEW001").isEmpty());
         }
-        try (var creations = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
+        try (var creations = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
             Room initial = creations.createOnce("creation-1", "NEW001", creator);
             assertEquals("NEW001", initial.code());
             assertEquals(creator, initial.white());
@@ -183,7 +185,7 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void theMatchBoundaryAcceptsAnActorFromTheTrustedGatewayAndConfirmsTheSameGameOnRetry() throws Exception {
-        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN);
+        try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
              var coordinator = startCoordinator(creator)) {
             var first = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
             assertEquals(201, first.statusCode());
@@ -202,7 +204,7 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void aLostGameConfirmationCanBeRecoveredAfterRestartingTheCoordinator() throws Exception {
-        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
+        try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
             try (var coordinator = startCoordinator((key, code, player) -> {
                 assertEquals("gateway-creation-1", key);
                 creator.createOnce(key, code, player);
@@ -235,7 +237,7 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void definitiveGameRejectionReleasesTheCodeAndSurvivesACoordinatorRestart() throws Exception {
-        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
+        try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
             Room existing = creator.createOnce("gateway-creation-1", "OTHER", MATCH_CREATOR);
             String rejection;
             try (var coordinator = startCoordinator(creator)) {
@@ -262,7 +264,7 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void aFailureSavingTheLocalConfirmationLeavesTheOperationRecoverable() throws Exception {
-        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN);
+        try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
              var coordinator = startCoordinator(creator);
              var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
              var statement = connection.createStatement()) {
@@ -305,9 +307,32 @@ class MatchesHttpIntegrationTest {
     private MatchesHttpServer startCoordinator(GameCreator creator) {
         var create = new CreateMatchUseCase(openCreationStore(), creator);
         var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games),
-                new InternalMatchCreationApiHandler(GATEWAY_TOKEN, create));
+                new InternalMatchCommandsHandler(GATEWAY_TOKEN, create));
         coordinator.start();
         return coordinator;
+    }
+
+    @Test void internalEntryNormalizesTheCodeOnlyAfterAuthenticatingTheGateway() throws Exception {
+        var waiting = Room.create("JOIN01", MATCH_CREATOR);
+        repository.save(waiting);
+        try (var commands = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
+             var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games), new InternalMatchCommandsHandler(
+                     GATEWAY_TOKEN, new CreateMatchUseCase(openCreationStore(), commands), new EnterMatchUseCase(commands)))) {
+            coordinator.start();
+            var endpoint = coordinator.uri().resolve("/internal/matches/participants");
+            String body = """
+                    {"code":" join01 ","playerId":"opponent","name":"Recorded Bob"}
+                    """;
+            var request = HttpRequest.newBuilder(endpoint).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            assertEquals(401, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+            assertEquals(waiting, repository.findByCode("JOIN01").orElseThrow());
+            var response = client.send(request.header("Authorization", "Bearer " + GATEWAY_TOKEN).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            assertEquals("JOIN01", JsonParser.parseString(response.body()).getAsJsonObject().get("code").getAsString());
+            assertEquals(new User("opponent", "Recorded Bob"), repository.findByCode("JOIN01").orElseThrow().black());
+        }
     }
 
     private Path creationDatabasePath() { return directory.resolve("matches.sqlite"); }

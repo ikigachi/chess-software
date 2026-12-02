@@ -45,7 +45,7 @@ class InternalRoomCreationHttpTest {
                 (credential, name) -> new User("visitor", name)), sessions, codec);
         var browserAccounts = new BrowserAccountApiHandler(access, sessions);
         server = enabled ? new GameHttpServer(0, rooms, games, profiles, browserAccounts,
-                new InternalRoomCreationApiHandler(TOKEN, createOnce, codec))
+                new InternalRoomCommandsHandler(TOKEN, createOnce, codec))
                 : new GameHttpServer(0, rooms, games, profiles, browserAccounts);
         server.start();
     }
@@ -151,7 +151,7 @@ class InternalRoomCreationHttpTest {
     @Test void invalidCoordinatorConfigurationCannotEnableTheHandler() {
         var create = new CreateRoomOnceUseCase(repository);
         for (String token : new String[]{null, "", "short", "x".repeat(129), " ".repeat(32)})
-            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCreationApiHandler(token, create, new RoomJsonCodec()));
+            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCommandsHandler(token, create, new RoomJsonCodec()));
     }
 
     private JsonObject state() throws Exception {

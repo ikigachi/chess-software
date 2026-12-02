@@ -72,6 +72,13 @@ export class RoomApi {
   async action(action, fields = {}) {
     if (!this.#token) await this.state();
     if (action === 'move' && !fields.code) throw new Error('Enter the room code.');
+    if (action === 'join') {
+      return this.#requestRoomSnapshot('/api/rooms/participants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: fields.code, name: fields.name, token: this.#token })
+      });
+    }
     if (action === 'create' || action === 'move') {
       const path = action === 'create' ? '/games' : `/games/${encodeURIComponent(fields.code)}`;
       const body = action === 'create' ? { name: fields.name, operationKey: fields.operationKey, code: fields.code }

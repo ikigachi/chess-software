@@ -11,6 +11,8 @@ import java.util.Objects;
 
 public final class GameHttpServer implements AutoCloseable {
     private static final String GAMES_PATH = "/games";
+    private static final String ROOM_ENTRY_PATH = "/api/rooms/participants";
+    private static final String INTERNAL_ROOM_ENTRY_PATH = "/internal/rooms/participants";
     private final Javalin server;
     private final int port;
 
@@ -20,7 +22,7 @@ public final class GameHttpServer implements AutoCloseable {
     }
 
     public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
-                          BrowserAccountApiHandler accounts, InternalRoomCreationApiHandler internalCreation) {
+                          BrowserAccountApiHandler accounts, InternalRoomCommandsHandler commands) {
         Objects.requireNonNull(rooms);
         Objects.requireNonNull(games);
         Objects.requireNonNull(profiles);
@@ -30,7 +32,8 @@ public final class GameHttpServer implements AutoCloseable {
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
-            config.router.handlerWrapper(endpoint -> endpoint.method == HandlerType.POST && GAMES_PATH.equals(endpoint.path)
+            config.router.handlerWrapper(endpoint -> endpoint.method == HandlerType.POST
+                    && (GAMES_PATH.equals(endpoint.path) || ROOM_ENTRY_PATH.equals(endpoint.path))
                     ? endpoint.handler : context -> {
                         synchronized (roomLock) { endpoint.handler.handle(context); }
                     });
@@ -46,7 +49,11 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.get("/games/{id}", games::retrieve);
             config.routes.put("/games/{id}", games::move);
             config.routes.post(GAMES_PATH, context -> games.create(context, roomLock));
-            if (internalCreation != null) config.routes.post("/internal/rooms", internalCreation::create);
+            config.routes.post(ROOM_ENTRY_PATH, context -> rooms.enterRoom(context, roomLock));
+            if (commands != null) {
+                config.routes.post("/internal/rooms", commands::create);
+                if (commands.canEnterRooms()) config.routes.post(INTERNAL_ROOM_ENTRY_PATH, commands::enter);
+            }
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
@@ -55,12 +62,15 @@ public final class GameHttpServer implements AutoCloseable {
                 if (context.path().equals("/api/session")) allowed = "GET, POST, DELETE";
                 if (context.path().equals("/api/accounts")) allowed = "POST";
                 if (context.path().equals("/api/accounts/current")) allowed = "DELETE";
-                if (context.path().equals("/internal/rooms")) allowed = "POST";
+                if (context.path().equals("/internal/rooms") || context.path().equals(INTERNAL_ROOM_ENTRY_PATH)
+                        || context.path().equals(ROOM_ENTRY_PATH)) allowed = "POST";
                 context.header("Allow", allowed);
                 games.error(context, 405, ApiMessages.METHOD_NOT_ALLOWED);
             });
-            config.routes.exception(IllegalArgumentException.class, (exception, context) ->
-                    games.error(context, 400, exception.getMessage()));
+            config.routes.exception(IllegalArgumentException.class, (exception, context) -> {
+                String message = ROOM_ENTRY_PATH.equals(context.path()) ? ApiMessages.error(exception.getMessage()) : exception.getMessage();
+                games.error(context, 400, message);
+            });
             config.routes.exception(AccountConflictException.class, (exception, context) ->
                     games.error(context, 409, exception.getMessage()));
             config.routes.exception(BrowserAccountApiHandler.InvalidBrowserTokenException.class, (exception, context) ->

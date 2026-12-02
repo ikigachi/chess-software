@@ -12,7 +12,6 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.ServerSocket;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -25,8 +24,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -234,6 +233,50 @@ class DockerDeploymentIntegrationTest {
         }
     }
 
+    @Test void joinsAnExistingRoomThroughMatchesAndAwardsTheBlackSeatOnlyOnce() throws Exception {
+        try (var white = newBrowser(); var black = newBrowser(); var challenger = newBrowser();
+             var workers = Executors.newFixedThreadPool(2)) {
+            var whiteState = loadState(white);
+            String whiteToken = whiteState.get("token").getAsString();
+            String code = readJsonResponse(sendJson(white, "/games", "POST",
+                    Map.of("name", "Legacy Alice", "token", whiteToken)), 201).get("id").getAsString();
+            var blackState = loadState(black);
+            String blackToken = blackState.get("token").getAsString();
+            var challengerState = loadState(challenger);
+            String challengerToken = challengerState.get("token").getAsString();
+            readJsonResponse(sendJoin(black, code, "wrong", "Rejected guest"), 403);
+            runCompose("stop", "matches-service");
+            try {
+                readJsonResponse(sendJoin(black, code, blackToken, "First guest"), 503);
+                assertEquals(blackState, loadState(black));
+                assertTrue(loadState(white).getAsJsonObject("room").get("black").isJsonNull());
+            } finally {
+                runCompose("start", "matches-service");
+            }
+
+            var first = workers.submit(() -> awaitMatchCommand(black, "/api/rooms/participants",
+                    Map.of("code", code.toLowerCase(Locale.ROOT), "token", blackToken, "name", "First guest")));
+            var second = workers.submit(() -> awaitMatchCommand(challenger, "/api/rooms/participants",
+                    Map.of("code", code, "token", challengerToken, "name", "Second guest")));
+            var firstResult = first.get(40, TimeUnit.SECONDS);
+            var secondResult = second.get(40, TimeUnit.SECONDS);
+            assertEquals(List.of(200, 400), java.util.stream.Stream.of(firstResult.statusCode(), secondResult.statusCode()).sorted().toList());
+            boolean firstWon = firstResult.statusCode() == 200;
+            var joined = readJsonResponse(firstWon ? firstResult : secondResult, 200);
+            var expectedBlack = (firstWon ? blackState : challengerState).getAsJsonObject("viewer").get("id");
+            assertEquals(expectedBlack, joined.getAsJsonObject("room").getAsJsonObject("black").get("id"));
+            assertEquals("The room already has two players.", readJsonResponse(firstWon ? secondResult : firstResult, 400)
+                    .get("message").getAsString());
+            assertEquals(firstWon ? challengerState : blackState, loadState(firstWon ? challenger : black));
+
+            var played = recordMove(white, code, whiteToken, "e2", "e4");
+            var reentered = joinRoom(firstWon ? black : challenger, code, firstWon ? blackToken : challengerToken, "A new name");
+            assertEquals(played.get("room"), reentered.get("room"));
+            assertEquals(404, send(white, "/internal/rooms/participants", "POST", "{}").statusCode());
+            assertEquals(404, send(white, "/internal/matches/participants", "POST", "{}").statusCode());
+        }
+    }
+
     @Test void authenticatesAcrossContainersAndBlocksTheAccountAfterDeactivationWithoutChangingHistory() throws Exception {
         try (var white = newBrowser(); var black = newBrowser(); var anotherBrowser = newBrowser()) {
             var initial = loadState(white);
@@ -343,10 +386,14 @@ class DockerDeploymentIntegrationTest {
     }
 
     private HttpResponse<String> awaitCoordinatedCreation(HttpClient browser, Map<String, String> creation) throws Exception {
+        return awaitMatchCommand(browser, "/games", creation);
+    }
+
+    private HttpResponse<String> awaitMatchCommand(HttpClient browser, String path, Map<String, String> command) throws Exception {
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         HttpResponse<String> response;
         do {
-            response = sendJson(browser, "/games", "POST", creation);
+            response = sendJson(browser, path, "POST", command);
             if (response.statusCode() != 503) return response;
             Thread.sleep(200);
         } while (System.nanoTime() < deadline);
@@ -388,18 +435,11 @@ class DockerDeploymentIntegrationTest {
     }
 
     private JsonObject joinRoom(HttpClient browser, String code, String token, String name) throws Exception {
-        var request = HttpRequest.newBuilder(origin.resolve("/api/action")).timeout(Duration.ofSeconds(15))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(encodeForm(Map.of("action", "join", "code", code,
-                        "token", token, "name", name)), StandardCharsets.UTF_8)).build();
-        return readJsonResponse(browser.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)), 200);
+        return readJsonResponse(sendJoin(browser, code, token, name), 200);
     }
 
-    private String encodeForm(Map<String, String> fields) {
-        StringJoiner form = new StringJoiner("&");
-        fields.forEach((name, value) -> form.add(URLEncoder.encode(name, StandardCharsets.UTF_8)
-                + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8)));
-        return form.toString();
+    private HttpResponse<String> sendJoin(HttpClient browser, String code, String token, String name) throws Exception {
+        return sendJson(browser, "/api/rooms/participants", "POST", Map.of("code", code, "token", token, "name", name));
     }
 
     private JsonObject recordMove(HttpClient browser, String code, String token, String from, String to) throws Exception {

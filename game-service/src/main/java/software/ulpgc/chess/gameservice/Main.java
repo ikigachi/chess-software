@@ -26,9 +26,9 @@ public class Main {
         HttpPlayerService players = new HttpPlayerService(URI.create(args.length > 2 ? args[2] : "http://127.0.0.1:8082"));
         var accountServices = new HttpAccountServices(URI.create(args.length > 4 ? args[4] : "http://127.0.0.1:8083"),
                 URI.create(args.length > 5 ? args[5] : "http://127.0.0.1:8084"));
-        HttpMatchCreator matches;
+        HttpMatchCommands matches;
         try {
-            matches = matchesOrigin == null ? null : new HttpMatchCreator(URI.create(matchesOrigin), gatewayToken);
+            matches = matchesOrigin == null ? null : new HttpMatchCommands(URI.create(matchesOrigin), gatewayToken);
         } catch (Exception exception) {
             players.close();
             accountServices.close();
@@ -37,11 +37,11 @@ public class Main {
         try {
             var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
             BrowserSessions sessions = new BrowserSessions(players, accountAccess);
-            RoomApiHandler api = new RoomApiHandler(create, get, enter, move, sessions, codec);
+            RoomApiHandler api = new RoomApiHandler(create, get, enter, move, sessions, codec, matches);
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);
             var internalCreation = coordinatorToken == null ? null
-                    : new InternalRoomCreationApiHandler(coordinatorToken, createOnce, codec);
+                    : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter);
             GameHttpServer server = new GameHttpServer(port, api,
                     new GameApiHandler(create, createOnce, get, move, sessions, codec, matches), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), internalCreation);

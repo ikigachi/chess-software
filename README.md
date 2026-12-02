@@ -190,11 +190,11 @@ flowchart LR
 
 The browser uses one web origin served by NGINX. The game and player services run in separate Java processes using Javalin, with one container per service in Compose. When opening a session, the game service obtains its guest-player identity through the `PlayerIdentity` port and its HTTP adapter. The game service persists rooms in SQLite and manages active browser sessions in memory. The player service persists profile identifiers and names in a separate SQLite file and volume. Browser cookies let the original players reopen a saved room with its code after restarting the services.
 
-Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, a keyed browser creation goes through matches-service. It reserves the operation, requests the game from game-service and confirms the reference in its own database. Joining and moves still use the existing game-service flow.
+Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, matches-service coordinates keyed creation and browser room entry. Game-service stores the participants and movements in the room database. Creating a room also stores its reservation and confirmed game reference in matches-service.
 
 ### Planned service boundaries
 
-This table records the target responsibility split. The five Java services run in Compose. Matches-service owns creation reservations and confirmed references for keyed requests. The current room and its participants remain in game-service while the join flow and data migration are pending.
+This table records the target responsibility split. The five Java services run in Compose. Matches-service owns creation reservations and confirmed references for keyed requests. It forwards room entry to the service that currently owns the room and participants. Those data remain in game-service until the storage migration.
 
 | Component | Responsibility and data ownership |
 | --- | --- |
@@ -261,8 +261,9 @@ four-second request timeout covering the complete response. Queries return JSON 
 and issue no session cookies. They retain the current policy permitting reads to anyone who knows the code;
 no browser cookie or account credential is forwarded to the game source.
 
-In Compose, matches-service is reached through its internal origin. The public browser still uses
-`POST /games` for creation. Joining, creation-date queries and the historical match listing remain later steps.
+In Compose, matches-service is reached through its internal origin. The browser uses
+`POST /games` for creation and `POST /api/rooms/participants` for room entry. Creation-date queries
+and the historical match listing remain later steps.
 
 Verify the game adapters and their source modules with:
 
@@ -406,7 +407,7 @@ In the Room tab, use **Saved profile name** and **Save profile name** to persist
 
 `PUT /games/{id}` records a move from JSON containing `token`, `from`, `to` and an optional `promotion`. Use the player's browser cookie and its token. For example, `{ "token": "...", "from": "e2", "to": "e4" }`. A successful response has status `200` and the same structure as the game query. The server validates membership, turn and chess rules before saving. Rejected moves return `400`, invalid tokens `403` and missing games `404`. JSON content and body limits match `POST /games`. All game routes are accessible directly on the game-service port or through the web server.
 
-The frontend creates games with `POST /games` and sends moves with `PUT /games/{id}`, using JSON bodies. After either action, it loads `GET /api/state` to update the board, viewer and connection status. Joining, refreshing and leaving still use form fields through `POST /api/action`. JSON responses contain the players, board, turn and history, or an error message. The `presence` object reports `whiteConnected` and `blackConnected` while viewing a room. `room.inCheck` indicates that the player to move is in check. `room.winner` contains `White` or `Black` after checkmate and is otherwise `null`. `room.stalemate` is `true` after a draw by stalemate. A move can include a `promotion` choice of `queen`, `rook`, `bishop` or `knight`. Supplied choices appear in the move history. The server defaults to a queen when a pawn promotes without a choice.
+The frontend creates games with `POST /games` and sends moves with `PUT /games/{id}`, using JSON bodies. After either action, it loads `GET /api/state` to update the board, viewer and connection status. **Join a room** sends `code`, `name` and the current CSRF `token` as JSON to `POST /api/rooms/participants` and receives the room snapshot. Refreshing and leaving use form fields through `POST /api/action`, which also accepts older join requests. JSON responses contain the players, board, turn and history, or an error message. The `presence` object reports `whiteConnected` and `blackConnected` while viewing a room. `room.inCheck` indicates that the player to move is in check. `room.winner` contains `White` or `Black` after checkmate and is otherwise `null`. `room.stalemate` is `true` after a draw by stalemate. A move can include a `promotion` choice of `queen`, `rook`, `bishop` or `knight`. Supplied choices appear in the move history. The server defaults to a queen when a pawn promotes without a choice.
 
 ## Data model and connecting users
 
@@ -508,13 +509,13 @@ unregistered. The caller must send the matching `Authorization: Bearer ...` head
 cookie, account bearer or JSON `token` field does not grant coordinator authority. Authentication precedes
 body parsing. Requests require `application/json` and are limited to 8192 bytes.
 
-`InternalRoomCreationApiHandler` delegates to the existing `CreateRoomOnceUseCase` and its transactional
+`InternalRoomCommandsHandler` delegates creation to `CreateRoomOnceUseCase` and its transactional
 store. Success and identical retries return `201`, `Location: /games/{code}` and the current game response,
 including moves recorded since creation. Conflicts return `409`; invalid input returns `400`, missing or wrong
 coordinator authentication `401`, oversized bodies `413`, unsupported content types `415` and unavailable
 storage `503`. The operation neither creates nor selects a browser session. It preserves the current Room
 aggregate and identifier mapping; separate game creation and participant assignment remain future work.
-The matches-service adapter `HttpGameCreator` implements the `GameCreator` port against the direct
+The matches-service adapter `HttpGameCommands` implements the `GameCreator` port against the direct
 game-service origin. It sends the supplied operation key and creator in one request and checks the
 returned room code and recorded White player before accepting the result. An HTTP `409` becomes a
 creation conflict. Other failures leave the outcome unconfirmed so a caller can retry with the same
@@ -532,7 +533,7 @@ the confirmation. An identical retry recovers the same creation. A conflicting c
 and unavailable storage or an unconfirmed response from game-service returns `503` with instructions
 to retry the same request. Invalid authentication returns `401`. Requests require JSON up to 8192
 bytes and produce a response with no browser cookies. In Compose, game-service sends the verified
-player identifier and room name through `HttpMatchCreator`. It releases the room lock during the
+player identifier and room name through `HttpMatchCommands`. It releases the room lock during the
 call so the coordinator can request the actual game. After confirmation it checks that the session
 and stored room still match before selecting the room and returning the public response.
 
@@ -553,6 +554,15 @@ returns the same conflict after restart. A new key may reserve the code and stil
 by game-service. Transport failures and failed confirmation writes keep the reservation pending.
 For direct Java runs, game-service delegates keyed requests when `REGALIA_MATCHES_ORIGIN` is set and
 both credentials are configured. Its local keyed mode is available when that origin is unset.
+
+For room entry, game-service verifies the browser session and CSRF token before passing the player to
+`POST /internal/matches/participants`. Matches-service authorizes the caller and requests entry at
+`POST /internal/rooms/participants`. Both calls use the existing private service credentials. The
+current room owner assigns Black while holding the room lock. Re-entry by either recorded participant
+returns the saved room without changing its participants or moves. A full or missing room returns
+`400`. A dependency failure returns `503`. The browser selects the room after game-service validates
+the confirmation and checks that the original session still applies. Without the matches-service origin,
+the public participant route uses the local entry use case.
 
 `RoomRepository.save` is currently the persistence boundary for both the room and its complete move history. SQLite commits these values together and rolls back a failed write. `Main` injects that repository into the use cases. The HTTP server serializes operations within one process; the repository port currently provides no compare-and-set version or multi-process coordination guarantee. Running more game-service replicas therefore requires additional session and concurrency work.
 
@@ -625,11 +635,11 @@ Run the Java checks that do not require Docker from the repository root:
 mvn test
 ```
 
-The Java suites contain 262 cases, including six opt-in deployment checks. The coordinated creation change passed the Java reactor, including the Docker suite and a focused regression check for delayed creation while the browser selects a different room. Two new rejection checks cover release and recovery after restart, atomic rollback, and retention of later or confirmed reservations. Two creation-coordination checks cover a lost game reply and a failed confirmation write, preserving the original game on retry. Four new storage checks cover reopening a pending reservation, preserved game references, exclusive room codes, conflicting assignments and a failed confirmation that can be retried. Two additional integration cases cover the trusted gateway handoff, retry confirmation, conflicting actors and rejection before game creation. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The six Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login, profile and history recovery. They also verify that browser creation uses matches-service and preserves the room and moves when that container is recreated. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
+The Java suites contain 264 cases, including seven opt-in deployment checks. The room-entry checks cover gateway authentication, existing rooms, concurrent claims for Black, re-entry and a temporary coordinator outage. The coordinated creation change passed the Java reactor, including the Docker suite and a focused regression check for delayed creation while the browser selects a different room. Two new rejection checks cover release and recovery after restart, atomic rollback, and retention of later or confirmed reservations. Two creation-coordination checks cover a lost game reply and a failed confirmation write, preserving the original game on retry. Four new storage checks cover reopening a pending reservation, preserved game references, exclusive room codes, conflicting assignments and a failed confirmation that can be retried. Two additional integration cases cover the trusted gateway handoff, retry confirmation, conflicting actors and rejection before game creation. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, legacy-route bypass attempts, failed dependencies and rejected writes. The seven Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login, profile and history recovery. They also verify that browser creation uses matches-service and preserves the room and moves when that container is recreated. The existing 36 direct game API cases, 32 registration cases, 17 authentication cases, chess rules and repository contracts remain in the suite.
 
 To verify the disconnection notice, set one browser window to Offline in its developer tools. Wait for the other player to see the notice, then restore the connection. Both players can continue with the same turn and move history.
 
-Run the twenty-two frontend interaction and HTTP adapter tests with Node.js 24:
+Run the twenty-three frontend interaction and HTTP adapter tests with Node.js 24:
 
 ```bash
 node --test chess-frontend/src/test/javascript/*.test.mjs
@@ -637,7 +647,7 @@ node --test chess-frontend/src/test/javascript/*.test.mjs
 
 Nine creation checks cover lost acknowledgements, reload recovery, current CSRF tokens, actor changes, explicit discard, unavailable or malformed storage, cleanup failures, concurrent clicks and mismatched confirmations. Seven account checks cover control-session recovery, CSRF rotation shared with game writes, public request contracts, malformed metadata, expired access, lost acknowledgements and stale synchronization. Six profile checks cover profile responses without board data, explicit profile writes, separate encounter names, lost acknowledgements, rejected names and stale background responses. A separate temporary deployment with a discarded creation acknowledgement verified retry after reload, recovery of the same room code, explicit discard without deleting the saved room, reopening that room and the mobile layout. Browser checks also cover registration, wrong-password rejection, sign-out, sign-in from another cookie context, account deactivation observed by another session, saved board and history during access loss, authentication failure and recovery, desktop and 390-pixel mobile layouts, saving and reloading a profile, preserving an edited encounter name and historical participants, rejecting a blank name, recovering after a player-service restart and the mobile layout.
 
-With Docker running, enable the six Java deployment checks:
+With Docker running, enable the seven Java deployment checks:
 
 ```bash
 mvn -Dregalia.docker.tests=true test

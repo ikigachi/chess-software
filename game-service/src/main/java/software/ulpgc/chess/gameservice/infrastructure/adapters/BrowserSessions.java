@@ -69,6 +69,15 @@ public final class BrowserSessions {
         return session;
     }
 
+    void verifyRoomSelection(Context context, Session expected, String token, User player, String previousCode, String targetCode) {
+        Session session = findControlSession(context).orElseThrow(SecurityException::new);
+        if (session != expected || !session.token.equals(token)) throw new SecurityException();
+        resolvePlayer(context, session);
+        if (!session.token.equals(token) || !session.user.id().equals(player.id())) throw new SecurityException();
+        if (!Objects.equals(session.code, previousCode) && !targetCode.equals(session.code))
+            throw new IllegalStateException("The selected room changed during the request.");
+    }
+
     void resolvePlayer(Context context, Session session) {
         String accountToken = readCookie(context, "regalia-account");
         if (accountToken == null) {
