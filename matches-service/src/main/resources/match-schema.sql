@@ -6,3 +6,7 @@ CREATE TABLE IF NOT EXISTS match_creations (
     game_id TEXT UNIQUE,
     CHECK (game_id IS NULL OR length(trim(game_id)) > 0)
 );
+
+CREATE TABLE IF NOT EXISTS rejected_match_creations (
+    operation_key TEXT NOT NULL PRIMARY KEY
+);

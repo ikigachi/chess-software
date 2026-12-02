@@ -7,7 +7,6 @@ import io.javalin.http.NotFoundResponse;
 import software.ulpgc.chess.application.domain.model.Color;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
-import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
 
@@ -34,8 +33,6 @@ public final class MatchesHttpServer implements AutoCloseable {
             config.router.ignoreTrailingSlashes = false;
             config.routes.get("/matches/{code}", this::retrieveMatch);
             if (creation != null) config.routes.post(InternalMatchCreationApiHandler.PATH, creation::create);
-            config.routes.exception(GameCreator.CreationConflict.class, (exception, context) ->
-                    sendError(context, 409, exception.getMessage()));
             config.routes.exception(MatchCreationStore.CreationConflict.class, (exception, context) ->
                     sendError(context, 409, exception.getMessage()));
             config.routes.exception(IllegalArgumentException.class, (exception, context) ->

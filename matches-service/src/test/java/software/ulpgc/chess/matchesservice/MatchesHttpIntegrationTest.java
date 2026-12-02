@@ -204,12 +204,15 @@ class MatchesHttpIntegrationTest {
     @Test void aLostGameConfirmationCanBeRecoveredAfterRestartingTheCoordinator() throws Exception {
         try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
             try (var coordinator = startCoordinator((key, code, player) -> {
+                assertEquals("gateway-creation-1", key);
                 creator.createOnce(key, code, player);
                 throw new IllegalStateException("Game reply was lost after committing.");
             })) {
                 var uncertain = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
                 assertEquals(503, uncertain.statusCode());
                 assertFalse(openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).isConfirmed());
+                assertEquals(409, sendCreation(coordinator.uri(), GATEWAY_TOKEN,
+                        CREATION_REQUEST.replace("gateway-creation-1", "other-key")).statusCode());
             }
 
             Room originalRoom = repository.findByCode("NEW003").orElseThrow();
@@ -228,6 +231,33 @@ class MatchesHttpIntegrationTest {
             throw new AssertionError("The confirmed reservation must be returned without a new request.");
         })) {
             assertEquals(201, sendCreation(restarted.uri(), GATEWAY_TOKEN, CREATION_REQUEST).statusCode());
+        }
+    }
+
+    @Test void definitiveGameRejectionReleasesTheCodeAndSurvivesACoordinatorRestart() throws Exception {
+        try (var creator = new HttpGameCreator(source.uri(), COORDINATOR_TOKEN)) {
+            Room existing = creator.createOnce("gateway-creation-1", "OTHER", MATCH_CREATOR);
+            String rejection;
+            try (var coordinator = startCoordinator(creator)) {
+                var response = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+                assertEquals(409, response.statusCode());
+                rejection = response.body();
+                assertTrue(repository.findByCode("NEW003").isEmpty());
+            }
+
+            try (var restarted = startCoordinator((key, code, player) -> {
+                assertEquals("new-operation-key", key);
+                return creator.createOnce(key, code, player);
+            })) {
+                var repeated = sendCreation(restarted.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+                assertEquals(409, repeated.statusCode());
+                assertEquals(rejection, repeated.body());
+                var next = sendCreation(restarted.uri(), GATEWAY_TOKEN,
+                        CREATION_REQUEST.replace("gateway-creation-1", "new-operation-key"));
+                assertEquals(201, next.statusCode());
+                assertEquals(MATCH_CREATOR, repository.findByCode("NEW003").orElseThrow().white());
+                assertEquals(existing, repository.findByCode("OTHER").orElseThrow());
+            }
         }
     }
 

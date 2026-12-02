@@ -39,20 +39,59 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
         return writeCreation(connection -> {
             try (var statement = connection.prepareStatement("""
                     INSERT INTO match_creations (operation_key, code, creator_id, creator_name)
-                    VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING
+                    SELECT ?, ?, ?, ?
+                    WHERE NOT EXISTS (SELECT 1 FROM rejected_match_creations WHERE operation_key = ?)
+                    ON CONFLICT DO NOTHING
                     """)) {
                 statement.setString(1, request.operationKey());
                 statement.setString(2, request.code());
                 statement.setString(3, request.creator().id());
                 statement.setString(4, request.creator().name());
+                statement.setString(5, request.operationKey());
                 statement.executeUpdate();
             }
-            MatchCreation stored = findByOperationKey(connection, operationKey)
-                    .orElseThrow(() -> new CreationConflict("The room code is already reserved."));
+            var reservation = findByOperationKey(connection, operationKey);
+            if (reservation.isEmpty()) {
+                if (isRejected(connection, operationKey)) throw CreationConflict.rejectedCreation();
+                throw new CreationConflict("The room code is already reserved.");
+            }
+            MatchCreation stored = reservation.orElseThrow();
             if (!stored.hasSameRequest(request))
                 throw new CreationConflict("The operation key is already reserved for a different creation.");
             return stored;
         });
+    }
+
+    @Override public void reject(String operationKey) {
+        if (operationKey == null || operationKey.isBlank()) throw new IllegalArgumentException("Enter an operation key.");
+        writeCreation(connection -> {
+            try (var statement = connection.prepareStatement("""
+                    INSERT INTO rejected_match_creations (operation_key)
+                    SELECT operation_key FROM match_creations WHERE operation_key = ? AND game_id IS NULL
+                    ON CONFLICT DO NOTHING
+                    """)) {
+                statement.setString(1, operationKey);
+                statement.executeUpdate();
+            }
+            if (!isRejected(connection, operationKey))
+                throw new IllegalStateException("Only a pending reservation can be rejected.");
+            try (var statement = connection.prepareStatement("""
+                    DELETE FROM match_creations WHERE operation_key = ? AND game_id IS NULL
+                    """)) {
+                statement.setString(1, operationKey);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private boolean isRejected(Connection connection, String operationKey) throws SQLException {
+        try (var statement = connection.prepareStatement("""
+                SELECT 1 FROM rejected_match_creations WHERE operation_key = ?
+                """)) {
+            statement.setString(1, operationKey);
+            try (var result = statement.executeQuery()) { return result.next(); }
+        }
     }
 
     @Override public MatchCreation confirm(String operationKey, String gameId) {

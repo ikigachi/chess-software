@@ -92,6 +92,29 @@ class SqliteMatchCreationStoreTest {
         assertEquals("GAME01", openStore().confirm("first-key", "GAME01").gameId());
     }
 
+    @Test void aFailedReleaseRollsBackTheRejectedKeyAndADuplicateRejectionCannotReleaseANewReservation() throws SQLException {
+        var store = openStore();
+        var pending = store.reserve("first-key", "ROOM01", alice);
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + databasePath());
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TRIGGER fail_release BEFORE DELETE ON match_creations
+                    BEGIN SELECT RAISE(ABORT, 'Release failed'); END
+                    """);
+            assertThrows(IllegalStateException.class, () -> store.reject("first-key"));
+            assertEquals(pending, openStore().reserve("first-key", "ROOM01", alice));
+            statement.executeUpdate("DROP TRIGGER fail_release");
+        }
+        store.reject("first-key");
+        var replacement = store.reserve("second-key", "ROOM01", bob);
+        store.reject("first-key");
+        assertEquals(replacement, openStore().reserve("second-key", "ROOM01", bob));
+        assertThrows(CreationConflict.class, () -> openStore().reserve("first-key", "ROOM02", alice));
+        var confirmed = store.confirm("second-key", "GAME01");
+        assertThrows(IllegalStateException.class, () -> store.reject("second-key"));
+        assertEquals(confirmed, openStore().reserve("second-key", "ROOM01", bob));
+    }
+
     private MatchCreation tryToReserve(SqliteMatchCreationStore store, String key, User creator, CountDownLatch ready,
                                        CountDownLatch start) throws InterruptedException {
         ready.countDown();
