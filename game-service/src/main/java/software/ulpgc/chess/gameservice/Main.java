@@ -41,7 +41,7 @@ public class Main {
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);
             var internalCreation = coordinatorToken == null ? null
-                    : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter);
+                    : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter, repository);
             GameHttpServer server = new GameHttpServer(port, api,
                     new GameApiHandler(create, createOnce, get, move, sessions, codec, matches), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), internalCreation);

@@ -3,6 +3,7 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
+import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.EnterRoomUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
@@ -20,18 +21,21 @@ public final class InternalRoomCommandsHandler {
     private final CreateRoomOnceUseCase create;
     private final RoomJsonCodec codec;
     private final EnterRoomUseCase enter;
+    private final RoomCreationTime roomDates;
 
     public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec) {
-        this(coordinatorToken, create, codec, null);
+        this(coordinatorToken, create, codec, null, null);
     }
 
-    public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec, EnterRoomUseCase enter) {
+    public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec,
+                                       EnterRoomUseCase enter, RoomCreationTime roomDates) {
         if (coordinatorToken == null || !coordinatorToken.matches("[A-Za-z0-9_-]{32,128}"))
             throw new IllegalArgumentException("The coordinator token must contain 32-128 URL-safe characters.");
         authorization = ("Bearer " + coordinatorToken).getBytes(StandardCharsets.UTF_8);
         this.create = Objects.requireNonNull(create);
         this.codec = Objects.requireNonNull(codec);
         this.enter = enter;
+        this.roomDates = enter == null ? null : Objects.requireNonNull(roomDates);
     }
 
     public void create(Context context) throws IOException {
@@ -55,8 +59,9 @@ public final class InternalRoomCommandsHandler {
         var request = readRoomCommand(context);
         if (request == null) return;
         var entry = new RoomActionRequest("join", request.name(), request.code(), null);
+        var createdAt = roomDates.createdAt(entry.code());
         var room = enter.execute(entry.code(), new User(request.playerId(), entry.name()));
-        HttpResponses.json(context, 200, codec.game(room));
+        HttpResponses.json(context, 200, codec.recordedMatch(room, createdAt));
     }
 
     private RoomJsonCodec.InternalRoomCommand readRoomCommand(Context context) throws IOException {

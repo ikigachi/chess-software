@@ -10,6 +10,8 @@ import software.ulpgc.chess.application.domain.model.Square;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalogImporter;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
@@ -17,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -105,5 +108,22 @@ class SqliteMatchCatalogImporterTest {
         assertFalse(Files.exists(matchesDatabase));
         assertThrows(IllegalArgumentException.class, () -> importer.importRooms(snapshot, snapshot));
         assertArrayEquals(original, Files.readAllBytes(snapshot));
+    }
+
+    @Test void lateOrConflictingEntryResponsesCannotOverwriteTheRecordedBlackParticipant() throws SQLException {
+        new SqliteMatchCreationStore(matchesDatabase).initializeSchema();
+        var catalog = new SqliteMatchCatalog(matchesDatabase);
+        var createdAt = Instant.parse("2026-01-02T03:04:05Z");
+        catalog.record(new RecordedMatch("ROOM01", "game-1", white, black, createdAt));
+        catalog.record(new RecordedMatch("ROOM01", "game-1", white, null, createdAt));
+        assertThrows(IllegalStateException.class, () -> catalog.record(
+                new RecordedMatch("ROOM01", "game-1", white, new User("other", "Other"), createdAt)));
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + matchesDatabase);
+             var statement = connection.createStatement();
+             var match = statement.executeQuery("SELECT black_id, black_name FROM match_catalog WHERE code = 'ROOM01'")) {
+            assertTrue(match.next());
+            assertEquals(black.id(), match.getString("black_id"));
+            assertEquals(black.name(), match.getString("black_name"));
+        }
     }
 }

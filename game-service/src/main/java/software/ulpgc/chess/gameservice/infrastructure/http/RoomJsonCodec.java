@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.*;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -14,6 +15,12 @@ import java.util.Map;
 
 public final class RoomJsonCodec {
     private final Gson gson = new GsonBuilder().serializeNulls().setStrictness(Strictness.STRICT).create();
+
+    public String recordedMatch(Room room, Instant createdAt) {
+        return gson.toJson(new RecordedMatchView(room.code(), room.game().id(), user(room.white()), user(room.black()), createdAt.toString()));
+    }
+
+    private record RecordedMatchView(String code, String gameId, UserView white, UserView black, String createdAt) {}
 
     public CreateRequest createRequest(String json) {
         JsonObject fields = parseJsonObject(json);

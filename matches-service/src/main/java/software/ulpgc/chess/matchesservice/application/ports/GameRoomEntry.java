@@ -1,8 +1,8 @@
 package software.ulpgc.chess.matchesservice.application.ports;
 
-import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 
 public interface GameRoomEntry {
-    Room enter(String code, User player);
+    RecordedMatch enter(String code, User player);
 }

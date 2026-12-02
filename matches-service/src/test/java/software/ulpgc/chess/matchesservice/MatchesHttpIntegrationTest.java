@@ -19,6 +19,8 @@ import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameComma
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCommandsHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalogImporter;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
 import java.net.http.HttpClient;
@@ -79,7 +81,7 @@ class MatchesHttpIntegrationTest {
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
                 credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);
         source = new GameHttpServer(0, rooms, handler, profiles, new BrowserAccountApiHandler(access, sessions),
-                new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter));
+                new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter, repository));
         source.start();
         games = new HttpGameReader(source.uri());
         matches = new MatchesHttpServer(0, new GetMatchUseCase(games));
@@ -312,12 +314,17 @@ class MatchesHttpIntegrationTest {
         return coordinator;
     }
 
-    @Test void internalEntryNormalizesTheCodeOnlyAfterAuthenticatingTheGateway() throws Exception {
+    @Test void internalEntryAuthenticatesTheGatewayAndUpdatesTheImportedMatchWithTheSavedParticipant() throws Exception {
         var waiting = Room.create("JOIN01", MATCH_CREATOR);
         repository.save(waiting);
+        try (var connection = database.openConnection(); var statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE rooms SET created_at = '2025-03-04 05:06:07' WHERE code = 'JOIN01'");
+        }
+        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        var enter = new SqliteMatchCatalog(creationDatabasePath());
         try (var commands = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
              var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games), new InternalMatchCommandsHandler(
-                     GATEWAY_TOKEN, new CreateMatchUseCase(openCreationStore(), commands), new EnterMatchUseCase(commands)))) {
+                     GATEWAY_TOKEN, new CreateMatchUseCase(openCreationStore(), commands), new EnterMatchUseCase(commands, enter)))) {
             coordinator.start();
             var endpoint = coordinator.uri().resolve("/internal/matches/participants");
             String body = """
@@ -327,11 +334,31 @@ class MatchesHttpIntegrationTest {
                     .POST(HttpRequest.BodyPublishers.ofString(body));
             assertEquals(401, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
             assertEquals(waiting, repository.findByCode("JOIN01").orElseThrow());
-            var response = client.send(request.header("Authorization", "Bearer " + GATEWAY_TOKEN).build(),
-                    HttpResponse.BodyHandlers.ofString());
+            request.header("Authorization", "Bearer " + GATEWAY_TOKEN);
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+                 var statement = connection.createStatement()) {
+                statement.executeUpdate("""
+                        CREATE TRIGGER reject_catalog_entry BEFORE UPDATE ON match_catalog
+                        BEGIN SELECT RAISE(ABORT, 'Catalog unavailable'); END
+                        """);
+                assertEquals(503, client.send(request.build(), HttpResponse.BodyHandlers.ofString()).statusCode());
+                assertEquals(new User("opponent", "Recorded Bob"), repository.findByCode("JOIN01").orElseThrow().black());
+                statement.executeUpdate("DROP TRIGGER reject_catalog_entry");
+            }
+            var replay = request.POST(HttpRequest.BodyPublishers.ofString(body.replace("Recorded Bob", "New profile name")));
+            var response = client.send(replay.build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, response.statusCode());
             assertEquals("JOIN01", JsonParser.parseString(response.body()).getAsJsonObject().get("code").getAsString());
             assertEquals(new User("opponent", "Recorded Bob"), repository.findByCode("JOIN01").orElseThrow().black());
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+                 var statement = connection.createStatement();
+                 var match = statement.executeQuery("SELECT * FROM match_catalog WHERE code = 'JOIN01'")) {
+                assertTrue(match.next());
+                assertEquals(waiting.game().id(), match.getString("game_id"));
+                assertEquals("opponent", match.getString("black_id"));
+                assertEquals("Recorded Bob", match.getString("black_name"));
+                assertEquals("2025-03-04 05:06:07", match.getString("created_at"));
+            }
         }
     }
 

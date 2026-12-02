@@ -5,9 +5,11 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -30,12 +32,20 @@ final class GameJsonCodec {
         return readRoom(gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class));
     }
 
+    RecordedMatch readRecordedMatch(byte[] body) throws IOException {
+        JsonObject match = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
+        String code = readRequiredString(match, "code");
+        String gameId = readRequiredString(match, "gameId");
+        User white = readUser(readRequiredObject(match, "white"));
+        return new RecordedMatch(code, gameId, white, readBlackParticipant(match),
+                Instant.parse(readRequiredString(match, "createdAt")));
+    }
+
     private Room readRoom(JsonObject fields) throws IOException {
         String id = readRequiredString(fields, "id");
         JsonObject room = readRequiredObject(fields, "room");
         User white = readUser(readRequiredObject(room, "white"));
-        if (!room.has("black")) throw new IOException("Game response has no Black participant field.");
-        User black = room.get("black").isJsonNull() ? null : readUser(readRequiredObject(room, "black"));
+        User black = readBlackParticipant(room);
         var history = room.get("moves");
         if (history == null || !history.isJsonArray()) throw new IOException("Game response has no move history.");
         var moves = new ArrayList<Move>();
@@ -49,6 +59,11 @@ final class GameJsonCodec {
         }
         if (black == null && !moves.isEmpty()) throw new IOException("Game has moves without a Black participant.");
         return new Room(readRequiredString(room, "code"), white, black, Game.replay(id, moves));
+    }
+
+    private User readBlackParticipant(JsonObject room) throws IOException {
+        if (!room.has("black")) throw new IOException("Game response has no Black participant field.");
+        return room.get("black").isJsonNull() ? null : readUser(readRequiredObject(room, "black"));
     }
 
     private String capitalize(String name) {

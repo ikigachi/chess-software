@@ -28,6 +28,7 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
             Files.createDirectories(path.getParent());
             try (var connection = openConnection(); var statement = connection.createStatement()) {
                 statement.executeUpdate(new String(schema.readAllBytes(), StandardCharsets.UTF_8));
+                SqliteMatchCatalog.initializeSchema(connection);
             }
         } catch (IOException | SQLException exception) {
             throw new IllegalStateException("Could not initialize match creation storage.", exception);

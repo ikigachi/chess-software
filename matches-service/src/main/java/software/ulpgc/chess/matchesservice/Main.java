@@ -58,9 +58,10 @@ public final class Main {
     }
 
     private static InternalMatchCommandsHandler createHandler(String[] args, String gatewayToken, HttpGameCommands commands) {
-        var creations = new SqliteMatchCreationStore(Path.of(args.length > 3 ? args[3] : ".regalia/matches.sqlite"));
+        Path database = Path.of(args.length > 3 ? args[3] : ".regalia/matches.sqlite");
+        var creations = new SqliteMatchCreationStore(database);
         var handler = new InternalMatchCommandsHandler(gatewayToken, new CreateMatchUseCase(creations, commands),
-                new EnterMatchUseCase(commands));
+                new EnterMatchUseCase(commands, new SqliteMatchCatalog(database)));
         creations.initializeSchema();
         return handler;
     }

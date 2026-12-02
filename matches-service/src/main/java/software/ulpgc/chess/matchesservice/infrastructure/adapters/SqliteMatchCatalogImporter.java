@@ -1,7 +1,6 @@
 package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -20,7 +19,7 @@ public final class SqliteMatchCatalogImporter {
             Files.createDirectories(target.getParent());
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + target)) {
                 attachReadOnlySnapshot(connection, source);
-                return importCatalog(connection, readCatalogSchema());
+                return importCatalog(connection);
             }
         } catch (IOException | SQLException exception) {
             throw new IllegalStateException("Could not import the room catalog.", exception);
@@ -34,10 +33,10 @@ public final class SqliteMatchCatalogImporter {
         }
     }
 
-    private int importCatalog(Connection connection, String schema) throws SQLException {
+    private int importCatalog(Connection connection) throws SQLException, IOException {
         connection.setAutoCommit(false);
         try (var statement = connection.createStatement()) {
-            statement.executeUpdate(schema);
+            SqliteMatchCatalog.initializeSchema(connection);
             int imported = statement.executeUpdate("""
                     INSERT INTO main.match_catalog (code, game_id, white_id, white_name, black_id, black_name, created_at)
                     SELECT code, game_id, white_id, white_name, black_id, black_name, created_at
@@ -55,17 +54,11 @@ public final class SqliteMatchCatalogImporter {
             }
             connection.commit();
             return imported;
-        } catch (SQLException | RuntimeException exception) {
+        } catch (SQLException | IOException | RuntimeException exception) {
             try { connection.rollback(); }
             catch (SQLException rollbackFailure) { exception.addSuppressed(rollbackFailure); }
             throw exception;
         }
     }
 
-    private String readCatalogSchema() throws IOException {
-        try (var input = SqliteMatchCatalogImporter.class.getResourceAsStream("/match-catalog-schema.sql")) {
-            if (input == null) throw new IOException("Missing database schema resource: match-catalog-schema.sql");
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
-        }
-    }
 }

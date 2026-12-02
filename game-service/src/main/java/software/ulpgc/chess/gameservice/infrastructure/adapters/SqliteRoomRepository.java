@@ -3,20 +3,38 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
+import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreation;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
 
 import java.sql.*;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 
-public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore {
+public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime {
     private final SqliteDatabase database;
     private final SqliteGameHistory history;
 
     public SqliteRoomRepository(SqliteDatabase database) {
         this.database = Objects.requireNonNull(database);
         this.history = new SqliteGameHistory();
+    }
+
+    @Override public Instant createdAt(String code) {
+        try (var connection = database.openConnection();
+             var query = connection.prepareStatement("SELECT created_at FROM rooms WHERE code = ?")) {
+            query.setString(1, code);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) throw new IllegalArgumentException("Room not found: " + code);
+                return LocalDateTime.parse(rows.getString("created_at").replace(' ', 'T')).toInstant(ZoneOffset.UTC);
+            }
+        } catch (SQLException | DateTimeException exception) {
+            throw new IllegalStateException("Could not read the room creation time.", exception);
+        }
     }
 
     @Override public Optional<Room> findByCode(String code) {

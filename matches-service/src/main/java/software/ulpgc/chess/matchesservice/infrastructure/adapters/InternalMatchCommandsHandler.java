@@ -43,8 +43,8 @@ public final class InternalMatchCommandsHandler {
     void enter(Context context) throws IOException {
         JsonObject fields = readMatchCommand(context);
         if (fields == null) return;
-        var room = enterMatch.execute(requireString(fields, "code"), readPlayer(fields));
-        MatchesHttpResponse.sendJsonResponse(context, 200, new MatchReference(room.code(), room.game().id()));
+        var match = enterMatch.execute(requireString(fields, "code"), readPlayer(fields));
+        MatchesHttpResponse.sendJsonResponse(context, 200, new MatchReference(match.code(), match.gameId()));
     }
 
     private User readPlayer(JsonObject fields) {

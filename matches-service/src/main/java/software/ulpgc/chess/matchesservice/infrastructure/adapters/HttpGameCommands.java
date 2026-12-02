@@ -3,6 +3,7 @@ package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 import com.google.gson.JsonParseException;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.ports.GameRoomEntry;
 
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 
 public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoCloseable {
     private final String authorization;
@@ -29,17 +31,23 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
         if (code == null || !code.matches("[A-Z0-9_-]{1,30}"))
             throw new IllegalArgumentException("Enter a canonical room code.");
         if (creator == null) throw new IllegalArgumentException("Enter the room creator.");
-        Room room = sendCommand("/internal/rooms", codec.writeCreationRequest(operationKey, code, creator), 201);
+        byte[] response = sendCommand("/internal/rooms", codec.writeCreationRequest(operationKey, code, creator), 201);
+        Room room = readRoomResponse(response);
         if (!code.equals(room.code()) || !creator.equals(room.white()))
             throw new IllegalStateException("Game creation returned a different room or creator.");
         return room;
     }
 
-    @Override public Room enter(String code, User player) {
-        return sendCommand("/internal/rooms/participants", codec.writeEntryRequest(code, player), 200);
+    @Override public RecordedMatch enter(String code, User player) {
+        byte[] response = sendCommand("/internal/rooms/participants", codec.writeEntryRequest(code, player), 200);
+        try {
+            return codec.readRecordedMatch(response);
+        } catch (IOException | JsonParseException | IllegalArgumentException | DateTimeException exception) {
+            throw new IllegalStateException("Invalid match entry response.", exception);
+        }
     }
 
-    private Room sendCommand(String path, String json, int expectedStatus) {
+    private byte[] sendCommand(String path, String json, int expectedStatus) {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         if (body.length > 8192) throw new IllegalArgumentException("Room request is too large.");
         var request = http.request(path)
@@ -51,7 +59,7 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
             if (expectedStatus == 200 && response.statusCode() == 400)
                 throw new IllegalArgumentException(codec.readErrorMessage(response.body()));
             if (response.statusCode() != expectedStatus) throw new IOException("Game request returned HTTP " + response.statusCode() + ".");
-            return readRoomResponse(response.body());
+            return response.body();
         } catch (IOException | JsonParseException exception) {
             throw new IllegalStateException("The game request could not be confirmed.", exception);
         } catch (InterruptedException exception) {
@@ -60,11 +68,11 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
         }
     }
 
-    private Room readRoomResponse(byte[] body) throws IOException {
+    private Room readRoomResponse(byte[] body) {
         try {
             return codec.readRoom(body);
-        } catch (JsonParseException | IllegalArgumentException exception) {
-            throw new IOException("Invalid game response.", exception);
+        } catch (IOException | JsonParseException | IllegalArgumentException exception) {
+            throw new IllegalStateException("Invalid game response.", exception);
         }
     }
 
