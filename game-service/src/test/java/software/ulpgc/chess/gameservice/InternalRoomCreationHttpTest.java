@@ -14,12 +14,14 @@ import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.http.*;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class InternalRoomCreationHttpTest {
     private static final String TOKEN = "test-coordinator-token-0123456789abcdef";
     private static final String REQUEST = "{\"operationKey\":\"operation-1\",\"code\":\"ROOM01\",\"playerId\":\"white\",\"name\":\"Recorded Alice\"}";
+    private static final Instant CREATED_AT = Instant.parse("2025-03-04T05:06:07Z");
     private final InMemoryRoomRepository repository = new InMemoryRoomRepository();
     private HttpClient client;
     private GameHttpServer server;
@@ -45,7 +47,7 @@ class InternalRoomCreationHttpTest {
                 (credential, name) -> new User("visitor", name)), sessions, codec);
         var browserAccounts = new BrowserAccountApiHandler(access, sessions);
         server = enabled ? new GameHttpServer(0, rooms, games, profiles, browserAccounts,
-                new InternalRoomCommandsHandler(TOKEN, createOnce, codec))
+                new InternalRoomCommandsHandler(TOKEN, createOnce, codec, null, code -> CREATED_AT))
                 : new GameHttpServer(0, rooms, games, profiles, browserAccounts);
         server.start();
     }
@@ -89,7 +91,9 @@ class InternalRoomCreationHttpTest {
 
         var retry = post(REQUEST, "Bearer " + TOKEN, "application/json");
         assertEquals(201, retry.statusCode());
-        assertEquals(new RoomJsonCodec().game(played), retry.body());
+        var saved = JsonParser.parseString(retry.body()).getAsJsonObject();
+        assertEquals(CREATED_AT.toString(), saved.remove("createdAt").getAsString());
+        assertEquals(JsonParser.parseString(new RoomJsonCodec().game(played)), saved);
         assertEquals(played, repository.findByCode("ROOM01").orElseThrow());
         assertEquals(before, state());
         assertFalse(retry.body().contains(TOKEN));
@@ -151,7 +155,7 @@ class InternalRoomCreationHttpTest {
     @Test void invalidCoordinatorConfigurationCannotEnableTheHandler() {
         var create = new CreateRoomOnceUseCase(repository);
         for (String token : new String[]{null, "", "short", "x".repeat(129), " ".repeat(32)})
-            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCommandsHandler(token, create, new RoomJsonCodec()));
+            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCommandsHandler(token, create, new RoomJsonCodec(), null, code -> CREATED_AT));
     }
 
     private JsonObject state() throws Exception {

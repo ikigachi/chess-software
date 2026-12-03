@@ -1,8 +1,8 @@
 package software.ulpgc.chess.matchesservice.application.usecases;
 
-import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore;
 
@@ -21,15 +21,15 @@ public final class CreateMatchUseCase {
         MatchCreation reservation = creations.reserve(operationKey, code, creator);
         if (reservation.isConfirmed()) return reservation;
 
-        Room room;
+        RecordedMatch match;
         try {
-            room = games.createOnce(reservation.operationKey(), reservation.code(), reservation.creator());
+            match = games.createOnce(reservation.operationKey(), reservation.code(), reservation.creator());
         } catch (GameCreator.CreationConflict conflict) {
             creations.reject(reservation.operationKey());
             throw MatchCreationStore.CreationConflict.rejectedCreation();
         }
-        if (room == null || !reservation.code().equals(room.code()) || !reservation.creator().equals(room.white()))
+        if (match == null || !reservation.code().equals(match.code()) || !reservation.creator().equals(match.white()))
             throw new IllegalStateException("The game response does not match the reservation.");
-        return creations.confirm(reservation.operationKey(), room.game().id());
+        return creations.confirm(reservation.operationKey(), match);
     }
 }

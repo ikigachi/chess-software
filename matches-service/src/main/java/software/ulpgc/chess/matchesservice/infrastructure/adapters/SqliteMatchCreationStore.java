@@ -2,6 +2,7 @@ package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore;
 
 import java.io.IOException;
@@ -95,24 +96,25 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
         }
     }
 
-    @Override public MatchCreation confirm(String operationKey, String gameId) {
+    @Override public MatchCreation confirm(String operationKey, RecordedMatch match) {
         if (operationKey == null || operationKey.isBlank()) throw new IllegalArgumentException("Enter an operation key.");
-        if (gameId == null || gameId.isBlank()) throw new IllegalArgumentException("Enter a game identifier.");
+        if (match == null) throw new IllegalArgumentException("Enter the confirmed match.");
         return writeCreation(connection -> {
             try (var statement = connection.prepareStatement("""
                     UPDATE match_creations SET game_id = ?
                     WHERE operation_key = ? AND game_id IS NULL
                         AND NOT EXISTS (SELECT 1 FROM match_creations WHERE game_id = ?)
                     """)) {
-                statement.setString(1, gameId);
+                statement.setString(1, match.gameId());
                 statement.setString(2, operationKey);
-                statement.setString(3, gameId);
+                statement.setString(3, match.gameId());
                 statement.executeUpdate();
             }
             MatchCreation stored = findByOperationKey(connection, operationKey)
                     .orElseThrow(() -> new CreationConflict("The operation key has not been reserved."));
-            if (!gameId.equals(stored.gameId()))
+            if (!match.gameId().equals(stored.gameId()) || !match.code().equals(stored.code()) || !match.white().equals(stored.creator()))
                 throw new CreationConflict("The creation or game identifier is already linked elsewhere.");
+            SqliteMatchCatalog.record(connection, match);
             return stored;
         });
     }

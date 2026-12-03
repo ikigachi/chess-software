@@ -174,12 +174,16 @@ class MatchesHttpIntegrationTest {
             assertTrue(repository.findByCode("NEW001").isEmpty());
         }
         try (var creations = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
-            Room initial = creations.createOnce("creation-1", "NEW001", creator);
+            var initial = creations.createOnce("creation-1", "NEW001", creator);
             assertEquals("NEW001", initial.code());
             assertEquals(creator, initial.white());
-            Room played = initial.join(new User("opponent", "Opponent")).move(creator, new Move(Square.at("e2"), Square.at("e4")));
+            Room played = repository.findByCode("NEW001").orElseThrow().join(new User("opponent", "Opponent"))
+                    .move(creator, new Move(Square.at("e2"), Square.at("e4")));
             repository.save(played);
-            assertEquals(played, creations.createOnce("creation-1", "NEW001", creator));
+            var replay = creations.createOnce("creation-1", "NEW001", creator);
+            assertEquals(played.game().id(), replay.gameId());
+            assertEquals(played.black(), replay.black());
+            assertEquals(initial.createdAt(), replay.createdAt());
             assertThrows(GameCreator.CreationConflict.class, () -> creations.createOnce("creation-1", "NEW002", creator));
             assertTrue(repository.findByCode("NEW002").isEmpty());
             assertEquals(played, repository.findByCode("NEW001").orElseThrow());
@@ -240,7 +244,8 @@ class MatchesHttpIntegrationTest {
 
     @Test void definitiveGameRejectionReleasesTheCodeAndSurvivesACoordinatorRestart() throws Exception {
         try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
-            Room existing = creator.createOnce("gateway-creation-1", "OTHER", MATCH_CREATOR);
+            creator.createOnce("gateway-creation-1", "OTHER", MATCH_CREATOR);
+            Room existing = repository.findByCode("OTHER").orElseThrow();
             String rejection;
             try (var coordinator = startCoordinator(creator)) {
                 var response = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
@@ -265,27 +270,35 @@ class MatchesHttpIntegrationTest {
         }
     }
 
-    @Test void aFailureSavingTheLocalConfirmationLeavesTheOperationRecoverable() throws Exception {
+    @Test void aCatalogWriteFailureRollsBackConfirmationAndCanBeRetried() throws Exception {
         try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
              var coordinator = startCoordinator(creator);
              var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
              var statement = connection.createStatement()) {
             statement.executeUpdate("""
-                    CREATE TRIGGER fail_confirmation AFTER UPDATE OF game_id ON match_creations
-                    BEGIN SELECT RAISE(ABORT, 'Confirmation failed'); END
+                    CREATE TRIGGER fail_catalog AFTER INSERT ON match_catalog
+                    BEGIN SELECT RAISE(ABORT, 'Catalog write failed'); END
                     """);
             var uncertain = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
             assertEquals(503, uncertain.statusCode());
             assertTrue(uncertain.body().contains("Retry the same request"));
-            assertFalse(uncertain.body().contains("Confirmation failed"));
+            assertFalse(uncertain.body().contains("Catalog write failed"));
             assertFalse(openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).isConfirmed());
             Room created = repository.findByCode("NEW003").orElseThrow();
-            statement.executeUpdate("DROP TRIGGER fail_confirmation");
+            try (var row = statement.executeQuery("SELECT code FROM match_catalog")) { assertFalse(row.next()); }
+            statement.executeUpdate("DROP TRIGGER fail_catalog");
 
             var recovered = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
             assertEquals(201, recovered.statusCode());
             assertEquals(created, repository.findByCode("NEW003").orElseThrow());
             assertEquals(created.game().id(), openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).gameId());
+            try (var row = statement.executeQuery("SELECT * FROM match_catalog WHERE code = 'NEW003'")) {
+                assertTrue(row.next());
+                assertEquals(created.game().id(), row.getString("game_id"));
+                assertEquals(MATCH_CREATOR.name(), row.getString("white_name"));
+                assertNull(row.getString("black_id"));
+                assertEquals(repository.createdAt("NEW003"), java.time.Instant.parse(row.getString("created_at").replace(' ', 'T') + "Z"));
+            }
         }
     }
 

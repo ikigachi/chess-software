@@ -1,7 +1,6 @@
 package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
 import com.google.gson.JsonParseException;
-import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
@@ -25,17 +24,22 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
         http = new GameServiceHttp(origin);
     }
 
-    @Override public Room createOnce(String operationKey, String code, User creator) {
+    @Override public RecordedMatch createOnce(String operationKey, String code, User creator) {
         if (operationKey == null || operationKey.isBlank() || operationKey.length() > 128)
             throw new IllegalArgumentException("Enter an operation key between 1 and 128 characters.");
         if (code == null || !code.matches("[A-Z0-9_-]{1,30}"))
             throw new IllegalArgumentException("Enter a canonical room code.");
         if (creator == null) throw new IllegalArgumentException("Enter the room creator.");
         byte[] response = sendCommand("/internal/rooms", codec.writeCreationRequest(operationKey, code, creator), 201);
-        Room room = readRoomResponse(response);
-        if (!code.equals(room.code()) || !creator.equals(room.white()))
+        RecordedMatch match;
+        try {
+            match = codec.readCreatedMatch(response);
+        } catch (IOException | JsonParseException | IllegalArgumentException | DateTimeException exception) {
+            throw new IllegalStateException("Invalid game creation response.", exception);
+        }
+        if (!code.equals(match.code()) || !creator.equals(match.white()))
             throw new IllegalStateException("Game creation returned a different room or creator.");
-        return room;
+        return match;
     }
 
     @Override public RecordedMatch enter(String code, User player) {
@@ -65,14 +69,6 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("The game request was interrupted.", exception);
-        }
-    }
-
-    private Room readRoomResponse(byte[] body) {
-        try {
-            return codec.readRoom(body);
-        } catch (IOException | JsonParseException | IllegalArgumentException exception) {
-            throw new IllegalStateException("Invalid game response.", exception);
         }
     }
 

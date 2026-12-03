@@ -4,12 +4,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore.CreationConflict;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -27,12 +29,13 @@ class SqliteMatchCreationStoreTest {
 
         var reopened = openStore();
         assertEquals(pending, reopened.reserve("first-key", "ROOM01", alice));
-        MatchCreation confirmed = reopened.confirm("first-key", "game-distinct-from-room");
+        var match = new RecordedMatch(pending.code(), "game-distinct-from-room", alice, null, Instant.EPOCH);
+        MatchCreation confirmed = reopened.confirm("first-key", match);
         assertTrue(confirmed.isConfirmed());
         assertEquals("game-distinct-from-room", confirmed.gameId());
 
         var afterConfirmation = openStore();
-        assertEquals(confirmed, afterConfirmation.confirm(pending.operationKey(), confirmed.gameId()));
+        assertEquals(confirmed, afterConfirmation.confirm(pending.operationKey(), match));
         assertEquals(confirmed, afterConfirmation.reserve("first-key", "ROOM01", alice));
     }
 
@@ -43,16 +46,22 @@ class SqliteMatchCreationStoreTest {
         assertThrows(CreationConflict.class, () -> store.reserve("first-key", "ROOM01", bob));
         assertThrows(CreationConflict.class, () -> store.reserve("first-key", "ROOM01", new User(alice.id(), "Changed name")));
         assertThrows(CreationConflict.class, () -> store.reserve("other-key", "ROOM01", alice));
-        assertThrows(CreationConflict.class, () -> store.confirm("unknown-key", "GAME01"));
+        var aliceMatch = new RecordedMatch("ROOM01", "GAME01", alice, null, Instant.EPOCH);
+        var bobMatch = new RecordedMatch("ROOM02", "GAME02", bob, null, Instant.EPOCH);
+        assertThrows(CreationConflict.class, () -> store.confirm("unknown-key", aliceMatch));
         assertEquals(first, store.reserve("first-key", "ROOM01", alice));
 
-        var confirmed = store.confirm("first-key", "GAME01");
+        var confirmed = store.confirm("first-key", aliceMatch);
         var second = store.reserve("other-key", "ROOM02", bob);
-        assertThrows(CreationConflict.class, () -> store.confirm("first-key", "GAME02"));
-        assertThrows(CreationConflict.class, () -> store.confirm("other-key", "GAME01"));
+        assertThrows(CreationConflict.class, () -> store.confirm("first-key",
+                new RecordedMatch("ROOM01", "GAME02", alice, null, Instant.EPOCH)));
+        assertThrows(CreationConflict.class, () -> store.confirm("other-key",
+                new RecordedMatch("ROOM02", "GAME01", bob, null, Instant.EPOCH)));
+        assertThrows(CreationConflict.class, () -> store.confirm("other-key",
+                new RecordedMatch("ROOM01", "GAME02", bob, null, Instant.EPOCH)));
         assertEquals(second, store.reserve("other-key", "ROOM02", bob));
         assertEquals(confirmed, store.reserve("first-key", "ROOM01", alice));
-        assertEquals("GAME02", store.confirm("other-key", "GAME02").gameId());
+        assertEquals("GAME02", store.confirm("other-key", bobMatch).gameId());
     }
 
     @Test void twoStoreInstancesCannotReserveTheSameRoomForDifferentRequests() throws Exception {
@@ -78,18 +87,19 @@ class SqliteMatchCreationStoreTest {
     @Test void aStorageFailureLeavesTheReservationPendingAndCanBeRetried() throws SQLException {
         var store = openStore();
         var pending = store.reserve("first-key", "ROOM01", alice);
+        var match = new RecordedMatch(pending.code(), "GAME01", alice, null, Instant.EPOCH);
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + databasePath());
              var statement = connection.createStatement()) {
             statement.executeUpdate("""
                     CREATE TRIGGER fail_confirmation AFTER UPDATE OF game_id ON match_creations
                     BEGIN SELECT RAISE(ABORT, 'Confirmation failed'); END
                     """);
-            var failure = assertThrows(IllegalStateException.class, () -> store.confirm("first-key", "GAME01"));
+            var failure = assertThrows(IllegalStateException.class, () -> store.confirm("first-key", match));
             assertInstanceOf(SQLException.class, failure.getCause());
             assertEquals(pending, openStore().reserve("first-key", "ROOM01", alice));
             statement.executeUpdate("DROP TRIGGER fail_confirmation");
         }
-        assertEquals("GAME01", openStore().confirm("first-key", "GAME01").gameId());
+        assertEquals("GAME01", openStore().confirm("first-key", match).gameId());
     }
 
     @Test void aFailedReleaseRollsBackTheRejectedKeyAndADuplicateRejectionCannotReleaseANewReservation() throws SQLException {
@@ -110,7 +120,7 @@ class SqliteMatchCreationStoreTest {
         store.reject("first-key");
         assertEquals(replacement, openStore().reserve("second-key", "ROOM01", bob));
         assertThrows(CreationConflict.class, () -> openStore().reserve("first-key", "ROOM02", alice));
-        var confirmed = store.confirm("second-key", "GAME01");
+        var confirmed = store.confirm("second-key", new RecordedMatch("ROOM01", "GAME01", bob, null, Instant.EPOCH));
         assertThrows(IllegalStateException.class, () -> store.reject("second-key"));
         assertEquals(confirmed, openStore().reserve("second-key", "ROOM01", bob));
     }

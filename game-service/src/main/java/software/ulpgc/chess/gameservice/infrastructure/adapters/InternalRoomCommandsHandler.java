@@ -23,10 +23,6 @@ public final class InternalRoomCommandsHandler {
     private final EnterRoomUseCase enter;
     private final RoomCreationTime roomDates;
 
-    public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec) {
-        this(coordinatorToken, create, codec, null, null);
-    }
-
     public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec,
                                        EnterRoomUseCase enter, RoomCreationTime roomDates) {
         if (coordinatorToken == null || !coordinatorToken.matches("[A-Za-z0-9_-]{32,128}"))
@@ -35,7 +31,7 @@ public final class InternalRoomCommandsHandler {
         this.create = Objects.requireNonNull(create);
         this.codec = Objects.requireNonNull(codec);
         this.enter = enter;
-        this.roomDates = enter == null ? null : Objects.requireNonNull(roomDates);
+        this.roomDates = Objects.requireNonNull(roomDates);
     }
 
     public void create(Context context) throws IOException {
@@ -47,7 +43,7 @@ public final class InternalRoomCommandsHandler {
         try {
             var room = create.execute(request.operationKey(), request.code(), creator);
             context.header("Location", "/games/" + room.code());
-            HttpResponses.json(context, 201, codec.game(room));
+            HttpResponses.json(context, 201, codec.createdRoom(room, roomDates.createdAt(room.code())));
         } catch (RoomCreationConflictException exception) {
             error(context, 409, exception.getMessage());
         }

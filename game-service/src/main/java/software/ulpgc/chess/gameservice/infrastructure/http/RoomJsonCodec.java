@@ -89,7 +89,17 @@ public final class RoomJsonCodec {
     }
 
     public String game(Room room) {
-        return gson.toJson(new GameSnapshot(room.game().id(), roomView(room), pieces(room.game().state().board())));
+        return gson.toJson(gameSnapshot(room));
+    }
+
+    public String createdRoom(Room room, Instant createdAt) {
+        var response = gson.toJsonTree(gameSnapshot(room)).getAsJsonObject();
+        response.addProperty("createdAt", createdAt.toString());
+        return gson.toJson(response);
+    }
+
+    private GameSnapshot gameSnapshot(Room room) {
+        return new GameSnapshot(room.game().id(), roomView(room), pieces(room.game().state().board()));
     }
 
     private Map<String, String> pieces(Board board) {

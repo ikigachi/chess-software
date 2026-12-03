@@ -32,6 +32,13 @@ final class GameJsonCodec {
         return readRoom(gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class));
     }
 
+    RecordedMatch readCreatedMatch(byte[] body) throws IOException {
+        JsonObject response = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
+        Room room = readRoom(response);
+        return new RecordedMatch(room.code(), room.game().id(), room.white(), room.black(),
+                Instant.parse(readRequiredString(response, "createdAt")));
+    }
+
     RecordedMatch readRecordedMatch(byte[] body) throws IOException {
         JsonObject match = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
         String code = readRequiredString(match, "code");

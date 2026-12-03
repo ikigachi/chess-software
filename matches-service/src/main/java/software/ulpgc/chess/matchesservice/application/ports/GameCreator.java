@@ -1,10 +1,10 @@
 package software.ulpgc.chess.matchesservice.application.ports;
 
-import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
+import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 
 public interface GameCreator {
-    Room createOnce(String operationKey, String code, User creator);
+    RecordedMatch createOnce(String operationKey, String code, User creator);
 
     final class CreationConflict extends IllegalArgumentException {
         public CreationConflict() {

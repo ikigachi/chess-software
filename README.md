@@ -190,7 +190,7 @@ flowchart LR
 
 The browser uses one web origin served by NGINX. The game and player services run in separate Java processes using Javalin, with one container per service in Compose. When opening a session, the game service obtains its guest-player identity through the `PlayerIdentity` port and its HTTP adapter. The game service persists rooms in SQLite and manages active browser sessions in memory. The player service persists profile identifiers and names in a separate SQLite file and volume. Browser cookies let the original players reopen a saved room with its code after restarting the services.
 
-Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, matches-service coordinates keyed creation and browser room entry. Game-service stores the participants and movements in the room database. Creating a room also stores its reservation and confirmed game reference in matches-service.
+Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, matches-service coordinates keyed creation and browser room entry and records both in its room catalog. Game-service stores the authoritative participants and movements in the room database.
 
 ### Planned service boundaries
 
@@ -511,8 +511,9 @@ body parsing. Requests require `application/json` and are limited to 8192 bytes.
 
 `InternalRoomCommandsHandler` delegates creation to `CreateRoomOnceUseCase` and its transactional
 store. Success and identical retries return `201`, `Location: /games/{code}` and the current game response,
-including moves recorded since creation. Conflicts return `409`; invalid input returns `400`, missing or wrong
-coordinator authentication `401`, oversized bodies `413`, unsupported content types `415` and unavailable
+including moves recorded since creation and the original `createdAt` timestamp in UTC. Conflicts return
+`409`; invalid input returns `400`, missing or wrong coordinator authentication `401`, oversized bodies
+`413`, unsupported content types `415` and unavailable
 storage `503`. The operation neither creates nor selects a browser session. It preserves the current Room
 aggregate and identifier mapping; separate game creation and participant assignment remain future work.
 The matches-service adapter `HttpGameCommands` implements the `GameCreator` port against the direct
@@ -544,9 +545,10 @@ when the gateway token is configured. A reservation records the operation key, u
 creator. It remains pending until a game identifier is confirmed. Repeating the same reservation
 returns the existing record after a restart. Changing the request or assigning a different game
 to a confirmed reservation returns a conflict. One game can be linked to one reservation.
-The coordinator commits the reservation before calling game-service and confirms it in a separate
-transaction. A lost game reply or failed local confirmation leaves a pending reservation. Repeating the
-same request after restart resends the stored payload through `GameCreator`, which recovers the game and
+The coordinator commits the reservation before calling game-service. On success it confirms the game
+reference and saves the room catalog entry in one SQLite transaction. A lost game reply or failed local
+write leaves a pending reservation. Repeating the same request after restart resends the stored payload
+through `GameCreator`, which recovers the game and
 its moves. Once confirmed, future retries return the stored reference directly. Integration tests cover
 these cases with temporary databases. A definitive `409` from game-service records the rejected
 operation key and releases the pending reservation in one local transaction. Repeating that key
@@ -567,8 +569,8 @@ the public participant route uses the local entry use case.
 After game-service confirms entry, matches-service records the game reference, the original creation
 time and the saved participant names. If a catalog entry already exists for a waiting room, the join
 fills its Black seat. A late reply cannot erase that seat. If the catalog write fails, the caller
-receives `503` and can repeat the join as the same player to finish recording it. New rooms enter the
-catalog on their first coordinated entry or through an import.
+receives `503` and can repeat the join as the same player to finish recording it. Older rooms can enter
+the catalog through a coordinated join or an import.
 
 #### Import an existing room catalog
 

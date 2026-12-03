@@ -8,6 +8,7 @@ import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCommands;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,9 +25,10 @@ class HttpGameCreatorTest {
                 context -> context.status(201).contentType("application/json").result(body.get()))).start("127.0.0.1", 0);
         try (var games = new HttpGameCommands(originOf(source), COORDINATOR_TOKEN)) {
             var codec = new RoomJsonCodec();
-            for (String response : List.of("{", codec.game(Room.create("OTHER", creator)),
-                    codec.game(Room.create("ABC123", new User("bob", creator.name()))),
-                    codec.game(Room.create("ABC123", new User(creator.id(), "Renamed Alice"))))) {
+            for (String response : List.of("{", codec.game(Room.create("ABC123", creator)),
+                    codec.createdRoom(Room.create("OTHER", creator), Instant.EPOCH),
+                    codec.createdRoom(Room.create("ABC123", new User("bob", creator.name())), Instant.EPOCH),
+                    codec.createdRoom(Room.create("ABC123", new User(creator.id(), "Renamed Alice")), Instant.EPOCH))) {
                 body.set(response);
                 assertThrows(IllegalStateException.class, () -> games.createOnce("creation-1", "ABC123", creator));
             }
