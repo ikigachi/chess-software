@@ -29,8 +29,13 @@ public final class Main {
             throw exception;
         }
         try {
-            var handler = commands == null ? null : createHandler(args, gatewayToken, commands);
-            var server = new MatchesHttpServer(port, new GetMatchUseCase(games), handler);
+            Path database = Path.of(args.length > 3 ? args[3] : ".regalia/matches.sqlite");
+            var creations = new SqliteMatchCreationStore(database);
+            creations.initializeSchema();
+            var catalog = new SqliteMatchCatalog(database);
+            var handler = commands == null ? null : new InternalMatchCommandsHandler(gatewayToken,
+                    new CreateMatchUseCase(creations, commands), new EnterMatchUseCase(commands, catalog));
+            var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler);
             try {
                 server.start(args.length > 2 ? args[2] : "127.0.0.1");
             } catch (RuntimeException exception) {
@@ -55,14 +60,5 @@ public final class Main {
             throw new IllegalArgumentException("Usage: --import-rooms <room-snapshot.sqlite> <matches.sqlite>");
         int imported = new SqliteMatchCatalogImporter().importRooms(Path.of(args[1]), Path.of(args[2]));
         System.out.println("New match records imported: " + imported);
-    }
-
-    private static InternalMatchCommandsHandler createHandler(String[] args, String gatewayToken, HttpGameCommands commands) {
-        Path database = Path.of(args.length > 3 ? args[3] : ".regalia/matches.sqlite");
-        var creations = new SqliteMatchCreationStore(database);
-        var handler = new InternalMatchCommandsHandler(gatewayToken, new CreateMatchUseCase(creations, commands),
-                new EnterMatchUseCase(commands, new SqliteMatchCatalog(database)));
-        creations.initializeSchema();
-        return handler;
     }
 }

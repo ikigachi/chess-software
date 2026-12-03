@@ -63,6 +63,7 @@ class MatchesHttpIntegrationTest {
                 .move(white, new Move(Square.at("e2"), Square.at("e4")))
                 .move(black, new Move(Square.at("e7"), Square.at("e5")));
         repository.save(original);
+        openCreationStore();
         startServices();
     }
 
@@ -84,7 +85,7 @@ class MatchesHttpIntegrationTest {
                 new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter, repository));
         source.start();
         games = new HttpGameReader(source.uri());
-        matches = new MatchesHttpServer(0, new GetMatchUseCase(games));
+        matches = new MatchesHttpServer(0, matchQueries());
         matches.start();
     }
 
@@ -102,10 +103,18 @@ class MatchesHttpIntegrationTest {
 
     @Test void queriesRecordedParticipantsAndCurrentGameWithoutCreatingSessionsOrWritingStorage() throws Exception {
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE rooms SET created_at = '2025-03-04 05:06:07' WHERE code = 'ABC123'");
             for (String table : new String[] {"rooms", "moves"})
                 for (String operation : new String[] {"INSERT", "UPDATE", "DELETE"})
                     statement.executeUpdate("CREATE TRIGGER reject_" + table + "_" + operation + " BEFORE " + operation
                             + " ON " + table + " BEGIN SELECT RAISE(ABORT, 'Queries must not write'); END");
+        }
+        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+             var statement = connection.createStatement()) {
+            for (String operation : new String[] {"INSERT", "UPDATE", "DELETE"})
+                statement.executeUpdate("CREATE TRIGGER reject_match_" + operation + " BEFORE " + operation
+                        + " ON match_catalog BEGIN SELECT RAISE(ABORT, 'Queries must not write'); END");
         }
 
         var response = query("abc123");
@@ -114,6 +123,7 @@ class MatchesHttpIntegrationTest {
         var match = JsonParser.parseString(response.body()).getAsJsonObject();
         assertEquals("ABC123", match.get("code").getAsString());
         assertEquals("separate-game-id", match.get("gameId").getAsString());
+        assertEquals("2025-03-04T05:06:07Z", match.get("createdAt").getAsString());
         assertEquals("Recorded Alice", match.getAsJsonObject("white").get("name").getAsString());
         assertEquals("Recorded Bob", match.getAsJsonObject("black").get("name").getAsString());
         assertEquals("White", match.get("turn").getAsString());
@@ -133,6 +143,7 @@ class MatchesHttpIntegrationTest {
 
         assertEquals(200, response.statusCode());
         var match = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertTrue(match.get("createdAt").isJsonNull());
         assertTrue(match.get("black").isJsonNull());
         assertEquals(0, match.get("moveCount").getAsInt());
         assertTrue(repository.findByCode("WAIT01").orElseThrow().game().moves().isEmpty());
@@ -162,9 +173,23 @@ class MatchesHttpIntegrationTest {
 
         assertEquals(200, query("ABC123").statusCode());
         assertEquals(original, repository.findByCode("ABC123").orElseThrow());
-        try (var files = java.nio.file.Files.list(directory)) {
-            assertEquals(1, files.filter(path -> path.getFileName().toString().endsWith(".sqlite")).count());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+             var statement = connection.createStatement();
+             var row = statement.executeQuery("SELECT code FROM match_catalog")) {
+            assertFalse(row.next());
         }
+    }
+
+    @Test void anInconsistentOrUnreadableCatalogReturns503() throws Exception {
+        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE match_catalog SET game_id = 'unrelated-game' WHERE code = 'ABC123'");
+            assertEquals(503, query("ABC123").statusCode());
+            statement.executeUpdate("DROP TABLE match_catalog");
+            assertEquals(503, query("ABC123").statusCode());
+        }
+        assertEquals(original, repository.findByCode("ABC123").orElseThrow());
     }
 
     @Test void theCreationAdapterCanRetryAgainstGameServiceWithoutReplacingTheRoomOrItsMoves() {
@@ -321,7 +346,7 @@ class MatchesHttpIntegrationTest {
 
     private MatchesHttpServer startCoordinator(GameCreator creator) {
         var create = new CreateMatchUseCase(openCreationStore(), creator);
-        var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games),
+        var coordinator = new MatchesHttpServer(0, matchQueries(),
                 new InternalMatchCommandsHandler(GATEWAY_TOKEN, create));
         coordinator.start();
         return coordinator;
@@ -336,7 +361,7 @@ class MatchesHttpIntegrationTest {
         new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
         var enter = new SqliteMatchCatalog(creationDatabasePath());
         try (var commands = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
-             var coordinator = new MatchesHttpServer(0, new GetMatchUseCase(games), new InternalMatchCommandsHandler(
+             var coordinator = new MatchesHttpServer(0, matchQueries(), new InternalMatchCommandsHandler(
                      GATEWAY_TOKEN, new CreateMatchUseCase(openCreationStore(), commands), new EnterMatchUseCase(commands, enter)))) {
             coordinator.start();
             var endpoint = coordinator.uri().resolve("/internal/matches/participants");
@@ -376,6 +401,10 @@ class MatchesHttpIntegrationTest {
     }
 
     private Path creationDatabasePath() { return directory.resolve("matches.sqlite"); }
+
+    private GetMatchUseCase matchQueries() {
+        return new GetMatchUseCase(games, new SqliteMatchCatalog(creationDatabasePath()));
+    }
 
     private SqliteMatchCreationStore openCreationStore() {
         var creations = new SqliteMatchCreationStore(creationDatabasePath());

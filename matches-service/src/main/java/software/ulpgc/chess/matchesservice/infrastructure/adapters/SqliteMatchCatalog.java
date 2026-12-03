@@ -1,7 +1,9 @@
 package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
+import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalog;
+import software.ulpgc.chess.matchesservice.application.ports.MatchCatalogReader;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -9,11 +11,16 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.Optional;
 
-public final class SqliteMatchCatalog implements MatchCatalog {
+public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReader {
     private static final DateTimeFormatter SQLITE_TIMESTAMP = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withResolverStyle(ResolverStyle.STRICT)
             .withZone(ZoneOffset.UTC);
     private final String url;
 
@@ -26,6 +33,26 @@ public final class SqliteMatchCatalog implements MatchCatalog {
              var statement = connection.createStatement()) {
             if (schema == null) throw new IOException("Missing database schema resource: match-catalog-schema.sql");
             statement.executeUpdate(new String(schema.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Override public Optional<RecordedMatch> findByCode(String code) {
+        try (var connection = DriverManager.getConnection(url);
+             var statement = connection.prepareStatement("""
+                     SELECT code, game_id, white_id, white_name, black_id, black_name, created_at
+                     FROM match_catalog WHERE code = ?
+                     """)) {
+            statement.setString(1, code);
+            try (var row = statement.executeQuery()) {
+                if (!row.next()) return Optional.empty();
+                var white = new User(row.getString("white_id"), row.getString("white_name"));
+                String blackId = row.getString("black_id");
+                User black = blackId == null ? null : new User(blackId, row.getString("black_name"));
+                var createdAt = Instant.from(SQLITE_TIMESTAMP.parse(row.getString("created_at")));
+                return Optional.of(new RecordedMatch(row.getString("code"), row.getString("game_id"), white, black, createdAt));
+            }
+        } catch (SQLException | DateTimeException | IllegalArgumentException exception) {
+            throw new IllegalStateException("Could not read the match catalog.", exception);
         }
     }
 

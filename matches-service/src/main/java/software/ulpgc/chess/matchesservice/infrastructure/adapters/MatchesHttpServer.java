@@ -11,6 +11,7 @@ import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.Objects;
 
 import static software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpResponse.sendError;
@@ -43,7 +44,7 @@ public final class MatchesHttpServer implements AutoCloseable {
             config.routes.exception(IllegalStateException.class, (exception, context) -> {
                 String message = InternalMatchCommandsHandler.CREATION_PATH.equals(context.path())
                         ? "Match creation could not be confirmed. Retry the same request."
-                        : "Game service is unavailable. Try again later.";
+                        : "The match request could not be completed. Try again later.";
                 sendError(context, 503, message);
             });
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
@@ -65,9 +66,11 @@ public final class MatchesHttpServer implements AutoCloseable {
             sendError(context, 404, "Match not found.");
             return;
         }
-        Room room = match.orElseThrow();
+        var details = match.orElseThrow();
+        Room room = details.room();
         var state = room.game().state();
-        sendJsonResponse(context, 200, new MatchView(room.code(), room.game().id(), userView(room.white()), userView(room.black()),
+        sendJsonResponse(context, 200, new MatchView(room.code(), room.game().id(), details.createdAt().map(Instant::toString).orElse(null),
+                userView(room.white()), userView(room.black()),
                 state.turn().name(), state.isInCheck(), state.winner().map(Color::name).orElse(null),
                 state.isStalemate(), room.game().moves().size()));
     }
@@ -79,7 +82,7 @@ public final class MatchesHttpServer implements AutoCloseable {
     public URI uri() { return URI.create("http://127.0.0.1:" + server.port()); }
     @Override public void close() { server.stop(); }
 
-    private record MatchView(String code, String gameId, UserView white, UserView black, String turn,
+    private record MatchView(String code, String gameId, String createdAt, UserView white, UserView black, String turn,
                              boolean inCheck, String winner, boolean stalemate, int moveCount) {}
     private record UserView(String id, String name) {}
 }
