@@ -3,6 +3,7 @@ package software.ulpgc.chess.matchesservice;
 import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.EnterMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
+import software.ulpgc.chess.matchesservice.application.usecases.ListPlayerMatchesUseCase;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.*;
 
 import java.net.URI;
@@ -35,7 +36,9 @@ public final class Main {
             var catalog = new SqliteMatchCatalog(database);
             var handler = commands == null ? null : new InternalMatchCommandsHandler(gatewayToken,
                     new CreateMatchUseCase(creations, commands), new EnterMatchUseCase(commands, catalog));
-            var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler);
+            var history = gatewayToken == null ? null : new InternalMatchHistoryHandler(gatewayToken,
+                    new ListPlayerMatchesUseCase(catalog));
+            var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler, history);
             try {
                 server.start(args.length > 2 ? args[2] : "127.0.0.1");
             } catch (RuntimeException exception) {

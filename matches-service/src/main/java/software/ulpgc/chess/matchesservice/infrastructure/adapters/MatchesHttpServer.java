@@ -6,7 +6,6 @@ import io.javalin.http.MethodNotAllowedResponse;
 import io.javalin.http.NotFoundResponse;
 import software.ulpgc.chess.application.domain.model.Color;
 import software.ulpgc.chess.application.domain.model.Room;
-import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
 
@@ -16,6 +15,7 @@ import java.util.Objects;
 
 import static software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpResponse.sendError;
 import static software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpResponse.sendJsonResponse;
+import static software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpResponse.UserView;
 
 public final class MatchesHttpServer implements AutoCloseable {
     private final Javalin server;
@@ -27,12 +27,18 @@ public final class MatchesHttpServer implements AutoCloseable {
     }
 
     public MatchesHttpServer(int port, GetMatchUseCase matches, InternalMatchCommandsHandler commands) {
+        this(port, matches, commands, null);
+    }
+
+    public MatchesHttpServer(int port, GetMatchUseCase matches, InternalMatchCommandsHandler commands,
+                             InternalMatchHistoryHandler history) {
         this.port = port;
         this.matches = Objects.requireNonNull(matches);
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
             config.routes.get("/matches/{code}", this::retrieveMatch);
+            if (history != null) config.routes.get(InternalMatchHistoryHandler.PATH, history::listPlayerMatches);
             if (commands != null) {
                 config.routes.post(InternalMatchCommandsHandler.CREATION_PATH, commands::create);
                 if (commands.canEnterMatches()) config.routes.post(InternalMatchCommandsHandler.ENTRY_PATH, commands::enter);
@@ -70,12 +76,10 @@ public final class MatchesHttpServer implements AutoCloseable {
         Room room = details.room();
         var state = room.game().state();
         sendJsonResponse(context, 200, new MatchView(room.code(), room.game().id(), details.createdAt().map(Instant::toString).orElse(null),
-                userView(room.white()), userView(room.black()),
+                UserView.from(room.white()), UserView.from(room.black()),
                 state.turn().name(), state.isInCheck(), state.winner().map(Color::name).orElse(null),
                 state.isStalemate(), room.game().moves().size()));
     }
-
-    private UserView userView(User user) { return user == null ? null : new UserView(user.id(), user.name()); }
 
     public void start() { start("127.0.0.1"); }
     public void start(String bindAddress) { server.start(bindAddress, port); }
@@ -84,5 +88,4 @@ public final class MatchesHttpServer implements AutoCloseable {
 
     private record MatchView(String code, String gameId, String createdAt, UserView white, UserView black, String turn,
                              boolean inCheck, String winner, boolean stalemate, int moveCount) {}
-    private record UserView(String id, String name) {}
 }

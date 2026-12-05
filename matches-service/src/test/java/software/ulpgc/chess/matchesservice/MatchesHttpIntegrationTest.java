@@ -15,9 +15,11 @@ import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.EnterMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
+import software.ulpgc.chess.matchesservice.application.usecases.ListPlayerMatchesUseCase;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCommands;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCommandsHandler;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchHistoryHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalogImporter;
@@ -190,6 +192,58 @@ class MatchesHttpIntegrationTest {
             assertEquals(503, query("ABC123").statusCode());
         }
         assertEquals(original, repository.findByCode("ABC123").orElseThrow());
+    }
+
+    @Test void theTrustedGatewayCanListBothSeatsByPlayerIdWhileGameServiceIsOffline() throws Exception {
+        repository.save(Room.create("OLDER", new User("alice", "Older name")));
+        repository.save(Room.create("NEWER", new User("carol", "Recorded Carol")).join(new User("alice", "Newer name")));
+        repository.save(Room.create("UNRELATED", new User("different-alice", "Recorded Alice")));
+        try (var connection = database.openConnection(); var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    UPDATE rooms SET created_at = CASE code
+                        WHEN 'OLDER' THEN '2024-01-02 03:04:05'
+                        WHEN 'NEWER' THEN '2026-01-02 03:04:05'
+                        ELSE '2025-01-02 03:04:05'
+                    END
+                    """);
+        }
+        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        source.close();
+        source = null;
+        var catalog = new SqliteMatchCatalog(creationDatabasePath());
+        var history = new InternalMatchHistoryHandler(GATEWAY_TOKEN, new ListPlayerMatchesUseCase(catalog));
+        try (var server = new MatchesHttpServer(0, matchQueries(), null, history)) {
+            server.start();
+            var path = "/internal/players/alice/matches";
+            assertEquals(404, sendHistory(matches.uri().resolve(path), null).statusCode());
+            assertEquals(401, sendHistory(server.uri().resolve(path), null).statusCode());
+            assertEquals(401, sendHistory(server.uri().resolve(path), COORDINATOR_TOKEN).statusCode());
+
+            var response = sendHistory(server.uri().resolve(path), GATEWAY_TOKEN);
+            assertEquals(200, response.statusCode());
+            assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+            var entries = JsonParser.parseString(response.body()).getAsJsonArray();
+            assertEquals(3, entries.size());
+            var latest = entries.get(0).getAsJsonObject();
+            assertEquals("NEWER", latest.get("code").getAsString());
+            assertEquals("2026-01-02T03:04:05Z", latest.get("createdAt").getAsString());
+            assertEquals("Newer name", latest.getAsJsonObject("black").get("name").getAsString());
+            var played = entries.get(1).getAsJsonObject();
+            assertEquals("separate-game-id", played.get("gameId").getAsString());
+            assertFalse(played.has("moves"));
+            assertEquals("OLDER", entries.get(2).getAsJsonObject().get("code").getAsString());
+            assertTrue(entries.get(2).getAsJsonObject().get("black").isJsonNull());
+
+            var empty = sendHistory(server.uri().resolve("/internal/players/unknown/matches"), GATEWAY_TOKEN);
+            assertEquals(200, empty.statusCode());
+            assertEquals("[]", empty.body());
+        }
+    }
+
+    private HttpResponse<String> sendHistory(URI endpoint, String token) throws Exception {
+        var request = HttpRequest.newBuilder(endpoint).header("Cookie", "regalia=untrusted-cookie");
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        return client.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test void theCreationAdapterCanRetryAgainstGameServiceWithoutReplacingTheRoomOrItsMoves() {

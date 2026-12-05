@@ -4,21 +4,25 @@ import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalog;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalogReader;
+import software.ulpgc.chess.matchesservice.application.ports.PlayerMatchReader;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
-public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReader {
+public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReader, PlayerMatchReader {
     private static final DateTimeFormatter SQLITE_TIMESTAMP = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
             .withResolverStyle(ResolverStyle.STRICT)
             .withZone(ZoneOffset.UTC);
@@ -45,15 +49,39 @@ public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReade
             statement.setString(1, code);
             try (var row = statement.executeQuery()) {
                 if (!row.next()) return Optional.empty();
-                var white = new User(row.getString("white_id"), row.getString("white_name"));
-                String blackId = row.getString("black_id");
-                User black = blackId == null ? null : new User(blackId, row.getString("black_name"));
-                var createdAt = Instant.from(SQLITE_TIMESTAMP.parse(row.getString("created_at")));
-                return Optional.of(new RecordedMatch(row.getString("code"), row.getString("game_id"), white, black, createdAt));
+                return Optional.of(readMatch(row));
             }
         } catch (SQLException | DateTimeException | IllegalArgumentException exception) {
             throw new IllegalStateException("Could not read the match catalog.", exception);
         }
+    }
+
+    @Override public List<RecordedMatch> findByPlayerId(String playerId) {
+        try (var connection = DriverManager.getConnection(url);
+             var statement = connection.prepareStatement("""
+                     SELECT code, game_id, white_id, white_name, black_id, black_name, created_at
+                     FROM match_catalog
+                     WHERE white_id = ? OR black_id = ?
+                     ORDER BY created_at DESC, code
+                     """)) {
+            statement.setString(1, playerId);
+            statement.setString(2, playerId);
+            var matches = new ArrayList<RecordedMatch>();
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) matches.add(readMatch(rows));
+            }
+            return List.copyOf(matches);
+        } catch (SQLException | DateTimeException | IllegalArgumentException exception) {
+            throw new IllegalStateException("Could not read the player's recorded matches.", exception);
+        }
+    }
+
+    private RecordedMatch readMatch(ResultSet row) throws SQLException {
+        var white = new User(row.getString("white_id"), row.getString("white_name"));
+        String blackId = row.getString("black_id");
+        User black = blackId == null ? null : new User(blackId, row.getString("black_name"));
+        var createdAt = Instant.from(SQLITE_TIMESTAMP.parse(row.getString("created_at")));
+        return new RecordedMatch(row.getString("code"), row.getString("game_id"), white, black, createdAt);
     }
 
     @Override public void record(RecordedMatch match) {

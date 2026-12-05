@@ -8,13 +8,12 @@ import software.ulpgc.chess.matchesservice.application.usecases.EnterMatchUseCas
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Objects;
 
 public final class InternalMatchCommandsHandler {
     static final String CREATION_PATH = "/internal/matches";
     static final String ENTRY_PATH = "/internal/matches/participants";
-    private final byte[] authorization;
+    private final MatchGatewayAuthorization gateway;
     private final CreateMatchUseCase createMatch;
     private final EnterMatchUseCase enterMatch;
     private final Gson gson = new GsonBuilder().setStrictness(Strictness.STRICT).create();
@@ -24,9 +23,7 @@ public final class InternalMatchCommandsHandler {
     }
 
     public InternalMatchCommandsHandler(String gatewayToken, CreateMatchUseCase createMatch, EnterMatchUseCase enterMatch) {
-        if (gatewayToken == null || !gatewayToken.matches("[A-Za-z0-9_-]{32,128}"))
-            throw new IllegalArgumentException("The gateway token must contain 32-128 URL-safe characters.");
-        authorization = ("Bearer " + gatewayToken).getBytes(StandardCharsets.UTF_8);
+        gateway = new MatchGatewayAuthorization(gatewayToken);
         this.createMatch = Objects.requireNonNull(createMatch);
         this.enterMatch = enterMatch;
     }
@@ -52,12 +49,7 @@ public final class InternalMatchCommandsHandler {
     }
 
     private JsonObject readMatchCommand(Context context) throws IOException {
-        String supplied = context.header("Authorization");
-        if (supplied == null || !MessageDigest.isEqual(authorization, supplied.getBytes(StandardCharsets.UTF_8))) {
-            context.header("WWW-Authenticate", "Bearer realm=\"game-gateway\"");
-            MatchesHttpResponse.sendError(context, 401, "Game gateway authentication required.");
-            return null;
-        }
+        if (!gateway.authorize(context)) return null;
         String contentType = context.header("Content-Type");
         if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
             MatchesHttpResponse.sendError(context, 415, "Expected application/json.");
