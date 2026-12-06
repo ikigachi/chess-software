@@ -2,7 +2,7 @@ package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
 import com.google.gson.JsonParseException;
 import software.ulpgc.chess.application.domain.model.User;
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.ports.GameRoomEntry;
 

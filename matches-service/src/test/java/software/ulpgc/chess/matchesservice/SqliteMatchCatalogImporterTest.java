@@ -10,7 +10,7 @@ import software.ulpgc.chess.application.domain.model.Square;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalogImporter;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;

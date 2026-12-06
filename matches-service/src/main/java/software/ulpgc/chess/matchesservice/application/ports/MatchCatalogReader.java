@@ -1,6 +1,6 @@
 package software.ulpgc.chess.matchesservice.application.ports;
 
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.RecordedMatch;
 
 import java.util.Optional;
 

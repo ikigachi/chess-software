@@ -1,6 +1,6 @@
 package software.ulpgc.chess.matchesservice.application.usecases;
 
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.PlayerMatchReader;
 
 import java.util.List;

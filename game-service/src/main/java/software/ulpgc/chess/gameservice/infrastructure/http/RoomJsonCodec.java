@@ -20,6 +20,11 @@ public final class RoomJsonCodec {
         return gson.toJson(new RecordedMatchView(room.code(), room.game().id(), user(room.white()), user(room.black()), createdAt.toString()));
     }
 
+    public String matchHistory(List<RecordedMatch> matches) {
+        return gson.toJson(matches.stream().map(match -> new RecordedMatchView(match.code(), match.gameId(),
+                user(match.white()), user(match.black()), match.createdAt().toString())).toList());
+    }
+
     private record RecordedMatchView(String code, String gameId, UserView white, UserView black, String createdAt) {}
 
     public CreateRequest createRequest(String json) {

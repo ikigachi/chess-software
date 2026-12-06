@@ -1,6 +1,4 @@
-package software.ulpgc.chess.matchesservice.application.domain.model;
-
-import software.ulpgc.chess.application.domain.model.User;
+package software.ulpgc.chess.application.domain.model;
 
 import java.time.Instant;
 

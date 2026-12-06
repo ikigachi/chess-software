@@ -293,6 +293,8 @@ class DockerDeploymentIntegrationTest {
                     "token", initialToken, "username", username, "password", password)), 201);
             assertTrue(registered.get("requiresLogin").getAsBoolean());
             readJsonResponse(send(white, "/api/state", "GET", null), 401);
+            readJsonResponse(send(white, "/api/matches", "GET", null), 401);
+            readJsonResponse(send(anotherBrowser, "/api/matches", "GET", null), 401);
             var loginResponse = sendJson(white, "/api/session", "POST", Map.of(
                     "token", initialToken, "username", username, "password", password));
             var signedIn = readJsonResponse(loginResponse, 201);
@@ -316,12 +318,27 @@ class DockerDeploymentIntegrationTest {
             var restored = readJsonResponse(send(anotherBrowser, "/api/session", "GET", null), 200);
             assertTrue(restored.get("authenticated").getAsBoolean());
             assertEquals(playerId, restored.getAsJsonObject("viewer").get("id").getAsString());
+            try (var guest = newBrowser()) {
+                loadState(guest);
+                var untrustedQuery = send(guest, "/api/matches?playerId=" + playerId, "GET", null);
+                assertEquals(200, untrustedQuery.statusCode(), untrustedQuery.body());
+                assertEquals("[]", untrustedQuery.body());
+            }
+            var history = send(anotherBrowser, "/api/matches", "GET", null);
+            assertEquals(200, history.statusCode(), history.body());
+            assertEquals("no-store", history.headers().firstValue("Cache-Control").orElseThrow());
+            assertTrue(history.headers().allValues("Set-Cookie").isEmpty());
+            var entry = JsonParser.parseString(history.body()).getAsJsonArray().get(0).getAsJsonObject();
+            assertEquals(code, entry.get("code").getAsString());
+            assertEquals("Historical account Alice", entry.getAsJsonObject("white").get("name").getAsString());
+            assertFalse(entry.has("token"));
             assertEquals("Account Alice", readJsonResponse(send(anotherBrowser, "/api/profile", "GET", null), 200)
                     .getAsJsonObject("profile").get("name").getAsString());
             recordMove(anotherBrowser, code, restored.get("token").getAsString(), "g1", "f3");
             readJsonResponse(sendJson(anotherBrowser, "/api/accounts/current", "DELETE", Map.of(
                     "token", restored.get("token").getAsString(), "password", password)), 200);
             readJsonResponse(send(white, "/api/state", "GET", null), 401);
+            readJsonResponse(send(white, "/api/matches", "GET", null), 401);
             var recorded = readJsonResponse(send(white, "/games/" + code, "GET", null), 200).getAsJsonObject("room");
             assertEquals(3, recorded.getAsJsonArray("moves").size());
             assertEquals("Historical account Alice", recorded.getAsJsonObject("white").get("name").getAsString());

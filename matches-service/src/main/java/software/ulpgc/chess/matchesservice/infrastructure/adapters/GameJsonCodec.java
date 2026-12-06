@@ -5,7 +5,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.*;
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

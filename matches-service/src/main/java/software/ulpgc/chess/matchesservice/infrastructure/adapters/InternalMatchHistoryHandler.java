@@ -1,7 +1,7 @@
 package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
 import io.javalin.http.Context;
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.usecases.ListPlayerMatchesUseCase;
 
 import java.util.Objects;

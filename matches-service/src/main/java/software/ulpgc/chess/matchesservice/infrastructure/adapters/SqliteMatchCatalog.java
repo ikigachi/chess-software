@@ -1,7 +1,7 @@
 package software.ulpgc.chess.matchesservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.User;
-import software.ulpgc.chess.matchesservice.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalog;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalogReader;
 import software.ulpgc.chess.matchesservice.application.ports.PlayerMatchReader;

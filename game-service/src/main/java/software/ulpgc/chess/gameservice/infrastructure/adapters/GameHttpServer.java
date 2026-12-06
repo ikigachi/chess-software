@@ -12,6 +12,7 @@ import java.util.Objects;
 public final class GameHttpServer implements AutoCloseable {
     private static final String GAMES_PATH = "/games";
     private static final String ROOM_ENTRY_PATH = "/api/rooms/participants";
+    private static final String MATCH_HISTORY_PATH = "/api/matches";
     private static final String INTERNAL_ROOM_ENTRY_PATH = "/internal/rooms/participants";
     private final Javalin server;
     private final int port;
@@ -23,6 +24,11 @@ public final class GameHttpServer implements AutoCloseable {
 
     public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
                           BrowserAccountApiHandler accounts, InternalRoomCommandsHandler commands) {
+        this(port, rooms, games, profiles, accounts, commands, null);
+    }
+
+    public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
+                          BrowserAccountApiHandler accounts, InternalRoomCommandsHandler commands, MatchHistoryApiHandler history) {
         Objects.requireNonNull(rooms);
         Objects.requireNonNull(games);
         Objects.requireNonNull(profiles);
@@ -32,8 +38,8 @@ public final class GameHttpServer implements AutoCloseable {
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
-            config.router.handlerWrapper(endpoint -> endpoint.method == HandlerType.POST
-                    && (GAMES_PATH.equals(endpoint.path) || ROOM_ENTRY_PATH.equals(endpoint.path))
+            config.router.handlerWrapper(endpoint -> MATCH_HISTORY_PATH.equals(endpoint.path) ||
+                    endpoint.method == HandlerType.POST && (GAMES_PATH.equals(endpoint.path) || ROOM_ENTRY_PATH.equals(endpoint.path))
                     ? endpoint.handler : context -> {
                         synchronized (roomLock) { endpoint.handler.handle(context); }
                     });
@@ -50,6 +56,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.put("/games/{id}", games::move);
             config.routes.post(GAMES_PATH, context -> games.create(context, roomLock));
             config.routes.post(ROOM_ENTRY_PATH, context -> rooms.enterRoom(context, roomLock));
+            if (history != null) config.routes.get(MATCH_HISTORY_PATH, context -> history.listCurrentPlayerMatches(context, roomLock));
             if (commands != null) {
                 config.routes.post("/internal/rooms", commands::create);
                 if (commands.canEnterRooms()) config.routes.post(INTERNAL_ROOM_ENTRY_PATH, commands::enter);
