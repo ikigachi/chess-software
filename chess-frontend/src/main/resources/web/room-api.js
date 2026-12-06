@@ -1,3 +1,7 @@
+const isNonblankText = value => typeof value === 'string' && value.trim().length > 0;
+const isParticipant = player => isNonblankText(player?.id) && isNonblankText(player?.name);
+const isSquare = value => typeof value === 'string' && /^[a-h][1-8]$/.test(value);
+
 export class RoomApi {
   #token;
 
@@ -45,6 +49,32 @@ export class RoomApi {
 
   async state() {
     return this.#requestRoomSnapshot('/api/state');
+  }
+
+  async loadMatchHistory() {
+    const matches = await this.#request('/api/matches', {}, true);
+    if (!matches.every(match => isNonblankText(match?.code) && isNonblankText(match.gameId) &&
+      isNonblankText(match.createdAt) && Number.isFinite(Date.parse(match.createdAt)) &&
+      isParticipant(match.white) && (match.black === null || isParticipant(match.black)))) {
+      throw new Error('The server returned an invalid match history.');
+    }
+    return matches;
+  }
+
+  async loadSavedGame(match) {
+    const game = await this.#request(`/games/${encodeURIComponent(match.code)}`);
+    const room = game.room;
+    if (game.id !== match.gameId || room?.code !== match.code || !Array.isArray(room.moves) ||
+        !room.moves.every(move => isSquare(move?.from) && isSquare(move.to)) ||
+        !game.pieces || typeof game.pieces !== 'object' || Array.isArray(game.pieces)) {
+      throw new Error('The server returned a different or invalid saved game.');
+    }
+    const pieces = Object.entries(game.pieces);
+    if (!pieces.every(([square, piece]) => isSquare(square) && typeof piece === 'string' &&
+      /^(White|Black)(King|Queen|Rook|Bishop|Knight|Pawn)$/.test(piece))) {
+      throw new Error('The server returned an invalid saved position.');
+    }
+    return { ...game, pieces: new Map(pieces) };
   }
 
   async loadPlayerProfile() {
@@ -101,7 +131,7 @@ export class RoomApi {
     return { ...snapshot, pieces: new Map(Object.entries(snapshot.pieces)) };
   }
 
-  async #request(path, options = {}) {
+  async #request(path, options = {}, expectsList = false) {
     let response;
     try {
       response = await fetch(path, { ...options, credentials: 'same-origin', signal: AbortSignal.timeout(8000) });
@@ -111,7 +141,8 @@ export class RoomApi {
     let snapshot;
     try {
       snapshot = await response.json();
-      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error();
+      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) !== (response.ok && expectsList))
+        throw new Error();
     } catch {
       throw new Error('The server returned an invalid JSON response.');
     }

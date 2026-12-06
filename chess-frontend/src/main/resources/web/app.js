@@ -4,7 +4,9 @@ const board = find('#board');
 const roomForm = find('#room-form');
 const profileForm = find('#profile-form');
 const promotionDialog = find('#promotion-dialog');
+const savedGameDialog = find('#saved-game-dialog');
 const promotionLetters = { queen: 'Q', rook: 'R', bishop: 'B', knight: 'N' };
+const matchDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });
 let snapshot = { viewer: null, room: null, pieces: new Map() };
 let selected = null;
 let busy = true;
@@ -16,6 +18,7 @@ let accountBlocked = true;
 let accountNeedsReload = true;
 let pendingCreation;
 let creationRejected = false;
+let historyPlayer = null;
 
 function notify(message, error = false) {
   const notice = find('#notice');
@@ -51,6 +54,7 @@ function setBusy(value) {
     element.disabled = value || accountNeedsReload || !accountSession?.authenticated;
   });
   find('#sign-out').disabled = value || accountNeedsReload;
+  updateHistoryAccess();
 }
 
 function boardLocked() {
@@ -125,35 +129,41 @@ function renderPlayer(target, player, color, connected) {
   find(target).replaceChildren(element);
 }
 
-function renderBoard() {
-  const room = snapshot.room;
-  const last = room?.moves.at(-1);
-  const finished = gameFinished(room);
-  const locked = boardLocked();
+function renderPosition(target, pieces, last, createSquare) {
   const squares = document.createDocumentFragment();
   for (let rank = 8; rank >= 1; rank--) {
     for (let file = 0; file < 8; file++) {
       const coordinate = `${String.fromCharCode(97 + file)}${rank}`;
-      const piece = snapshot.pieces.get(coordinate);
-      const button = clone('#square-template');
-      button.value = coordinate;
-      button.dataset.square = coordinate;
-      button.classList.toggle('dark', (file + 1 + rank) % 2 === 0);
-      button.classList.toggle('selected', coordinate === selected);
-      button.classList.toggle('last-move', last?.from === coordinate || last?.to === coordinate);
-      button.setAttribute('aria-pressed', String(coordinate === selected));
+      const piece = pieces.get(coordinate);
+      const square = createSquare(coordinate);
+      square.classList.toggle('dark', (file + 1 + rank) % 2 === 0);
+      square.classList.toggle('last-move', last?.from === coordinate || last?.to === coordinate);
       const type = piece?.slice(5).toLowerCase();
-      button.setAttribute('aria-label', `${coordinate}, ${piece ? `${type} (${pieceColor(piece)})` : 'empty'}`);
-      const image = button.querySelector('img');
+      square.setAttribute('aria-label', `${coordinate}, ${piece ? `${type} (${pieceColor(piece)})` : 'empty'}`);
+      const image = square.querySelector('img');
       if (piece) {
         image.src = `/assets/pieces/${pieceColor(piece).toLowerCase()}-${type}.svg`;
         image.classList.add(pieceColor(piece) === 'White' ? 'ivory' : 'bronze');
       } else image.remove();
-      button.disabled = locked;
-      squares.append(button);
+      squares.append(square);
     }
   }
-  board.replaceChildren(squares);
+  target.replaceChildren(squares);
+}
+
+function renderBoard() {
+  const room = snapshot.room;
+  const finished = gameFinished(room);
+  const locked = boardLocked();
+  renderPosition(board, snapshot.pieces, room?.moves.at(-1), coordinate => {
+    const button = clone('#square-template');
+    button.value = coordinate;
+    button.dataset.square = coordinate;
+    button.classList.toggle('selected', coordinate === selected);
+    button.setAttribute('aria-pressed', String(coordinate === selected));
+    button.disabled = locked;
+    return button;
+  });
   board.setAttribute('aria-label', accountBlocked ? 'Saved chess position. Check your session to continue.'
     : pendingCreation ? 'Chess position. Confirm the room creation to continue.' : finished ? 'Final chess position' : 'Select a piece and its destination');
   find('#board-hint').textContent = accountBlocked ? 'Sign in or check your session to continue.'
@@ -163,8 +173,7 @@ function renderBoard() {
         : room.black ? 'Select a piece, then its destination.' : 'Share your room code to get started.';
 }
 
-function renderHistory() {
-  const moves = snapshot.room?.moves || [];
+function moveRows(moves) {
   const rows = document.createDocumentFragment();
   for (let index = 0; index < moves.length; index += 2) {
     const row = clone('#move-template');
@@ -178,7 +187,12 @@ function renderHistory() {
     }
     rows.append(row);
   }
-  find('#history-rows').replaceChildren(rows);
+  return rows;
+}
+
+function renderHistory() {
+  const moves = snapshot.room?.moves || [];
+  find('#history-rows').replaceChildren(moveRows(moves));
   find('#empty-history').hidden = moves.length > 0;
 }
 
@@ -193,6 +207,7 @@ function render() {
   renderPlayers();
   renderBoard();
   renderHistory();
+  updateHistoryAccess();
   find('#room-subtitle').textContent = room ? `Room ${room.code} · Friendly game` : 'One board. Endless possibilities.';
   find('#game-status').textContent = positionMessage(room) ||
     (!room ? 'Board preview' : room.black ? `Turn: ${room.turn}` : 'Waiting for the second player');
@@ -222,6 +237,72 @@ function showAccountStatus(message, error = false) {
   const status = find('#account-status');
   status.textContent = message;
   status.classList.toggle('error', error);
+}
+
+function updateHistoryAccess() {
+  const player = accountBlocked ? null : snapshot.viewer?.id ?? null;
+  find('#reload-history').disabled = busy || player === null;
+  if (historyPlayer === player) return;
+  historyPlayer = player;
+  find('#saved-matches').replaceChildren();
+  if (savedGameDialog.open) savedGameDialog.close();
+  find('#match-history-status').textContent = player ? 'Refresh to load your saved games.' : 'Check your session to load history.';
+}
+
+function matchPlayers(match) {
+  return `${match.white.name} vs ${match.black?.name || 'waiting for opponent'}`;
+}
+
+async function reloadMatchHistory(actions) {
+  if (busy || historyPlayer === null) return;
+  setBusy(true);
+  const status = find('#match-history-status');
+  status.textContent = 'Loading saved games…';
+  try {
+    const matches = await actions.loadMatchHistory();
+    if (matches.some(match => match.white.id !== historyPlayer && match.black?.id !== historyPlayer)) {
+      const error = new Error('Your session changed. Check the session before loading history.');
+      error.requiresSessionCheck = true;
+      throw error;
+    }
+    const entries = matches.map(match => {
+      const row = clone('#saved-match-template');
+      row.querySelector('[data-match-players]').textContent = matchPlayers(match);
+      row.querySelector('[data-match-code]').textContent = match.code;
+      const time = row.querySelector('time');
+      time.dateTime = match.createdAt;
+      time.textContent = matchDate.format(new Date(match.createdAt));
+      const button = row.querySelector('button');
+      button.addEventListener('click', () => openSavedMatch(actions, match, button));
+      return row;
+    });
+    find('#saved-matches').replaceChildren(...entries);
+    status.textContent = matches.length ? '' : 'No saved games yet.';
+  } catch (error) {
+    if (!await handleAuthorizationFailure(actions, error)) status.textContent = error.message;
+  } finally { setBusy(false); }
+}
+
+async function openSavedMatch(actions, match, trigger) {
+  if (busy || historyPlayer === null) return;
+  setBusy(true);
+  const status = find('#match-history-status');
+  status.textContent = 'Opening saved game…';
+  try {
+    const { room, pieces } = await actions.loadSavedGame(match);
+    find('#saved-game-title').textContent = matchPlayers(match);
+    find('#saved-game-status').textContent = `Room ${match.code} · ${positionMessage(room) ||
+      (room.black ? `Turn: ${room.turn}` : 'Waiting for opponent')}`;
+    renderPosition(find('#saved-position'), pieces, room.moves.at(-1), () => clone('#saved-square-template'));
+    find('#saved-game-moves').replaceChildren(moveRows(room.moves));
+    find('#saved-game-empty').hidden = room.moves.length > 0;
+    status.textContent = '';
+  } catch (error) {
+    if (!await handleAuthorizationFailure(actions, error)) status.textContent = error.message;
+    return;
+  } finally { setBusy(false); }
+  trigger.focus();
+  savedGameDialog.showModal();
 }
 
 function applyAccountSession(session) {
@@ -491,6 +572,7 @@ async function initialize(actions) {
     showProfileStatus('Refresh the game to reconnect, then load your saved name.', true);
   }
   finally { setBusy(false); }
+  if (find('#tab-history').checked) await reloadMatchHistory(actions);
 }
 
 export function startApp(actions) {
@@ -538,6 +620,8 @@ export function startApp(actions) {
       performAccountOperation(actions, () => actions.deactivateAccount(password));
   });
   find('#reload-account').addEventListener('click', () => reloadAccountSession(actions));
+  find('#tab-history').addEventListener('change', () => reloadMatchHistory(actions));
+  find('#reload-history').addEventListener('click', () => reloadMatchHistory(actions));
   find('.brand').addEventListener('click', (event) => { event.preventDefault(); showPanel('moves'); });
   find('.nav-item.active').addEventListener('click', (event) => { event.preventDefault(); showPanel('moves'); });
 

@@ -46,6 +46,14 @@ export class RoomActions {
     return this.#service.state();
   }
 
+  async loadMatchHistory() {
+    return this.#performOperation(() => this.#service.loadMatchHistory());
+  }
+
+  async loadSavedGame(match) {
+    return this.#performOperation(() => this.#service.loadSavedGame(match));
+  }
+
   async loadAccountSession() {
     return this.#performOperation(() => this.#service.loadAccountSession());
   }

@@ -40,9 +40,10 @@
       <aside class="game-panel" aria-label="Game information">
         <input class="tab-input" type="radio" name="panel" id="tab-moves" checked>
         <input class="tab-input" type="radio" name="panel" id="tab-room">
-        <input class="tab-input" type="radio" name="panel" id="tab-guide">
         <input class="tab-input" type="radio" name="panel" id="tab-account">
-        <div class="panel-tabs"><label for="tab-moves">Moves</label><label for="tab-room">Room</label><label for="tab-account">Account</label><label for="tab-guide">Guide</label></div>
+        <input class="tab-input" type="radio" name="panel" id="tab-history">
+        <input class="tab-input" type="radio" name="panel" id="tab-guide">
+        <div class="panel-tabs"><label for="tab-moves">Moves</label><label for="tab-room">Room</label><label for="tab-account">Account</label><label for="tab-history">History</label><label for="tab-guide">Guide</label></div>
         <section class="tab-content moves-panel"><div class="panel-title"><div><small>THE ENCOUNTER</small><h2>Classical game</h2><p id="room-subtitle">One board. Endless possibilities.</p></div><span class="small-crown">♔</span></div>
           <div class="move-table"><div class="table-heading"><span>No.</span><span>White</span><span>Black</span></div><div id="history-rows"></div><div class="empty-history" id="empty-history"><span aria-hidden="true">♙</span><h3>Everything is still to play for.</h3><p>Your moves will appear here, one by one.</p></div></div>
           <div class="insight"><span>♧</span><p id="insight">Chess begins with an invitation. Create a room and share a moment of calm.</p></div>
@@ -86,6 +87,13 @@
             <button class="text-button" id="reload-account" type="button" disabled>Check session</button>
           </div>
         </section>
+        <section class="tab-content history-panel" aria-label="Match history">
+          <div class="panel-title"><h2>Saved games</h2><button class="text-button" id="reload-history" type="button" disabled>Refresh</button></div>
+          <div class="history-content">
+            <p id="match-history-status" role="status">Check your session to load history.</p>
+            <ul id="saved-matches" aria-label="Saved games"></ul>
+          </div>
+        </section>
         <section class="tab-content guide-panel"><div class="panel-title"><div><small>BEFORE YOU BEGIN</small><h2>Every move matters.</h2><p>The essentials for enjoying the lounge.</p></div></div><ol class="guide-steps"><li><span>01</span><div><h3>Make it yours</h3><p>Enter your name and create a room. You will play White.</p></div></li><li><span>02</span><div><h3>Invite a friend</h3><p>Share the code. The second player takes Black.</p></div></li><li><span>03</span><div><h3>Select and move</h3><p>Click your piece, then its destination. Players and moves update automatically.</p></div></li></ol><div class="rules-note"><strong>A work in progress</strong><p>The server validates moves and reports checkmate and stalemate. Choose a piece when your pawn reaches its last rank. Pawns can capture en passant. To castle, move the king two squares toward the rook. Keep the room code to reopen your game after a server restart.</p></div></section>
       </aside>
       <div class="notice" id="notice" role="status" aria-live="polite">Loading the lounge…</div><noscript><p class="notice error">Enable JavaScript to display the board and play. Game rules remain on the Java backend.</p></noscript>
@@ -107,6 +115,22 @@
   </form>
 </dialog>
 
+<dialog id="saved-game-dialog" class="promotion-dialog saved-game-dialog" aria-labelledby="saved-game-title">
+  <div class="saved-game-heading">
+    <h2 id="saved-game-title">Saved game</h2>
+    <form method="dialog"><button class="text-button" type="submit" autofocus>Close</button></form>
+  </div>
+  <p id="saved-game-status"></p>
+  <div class="saved-game-layout">
+    <div class="chessboard" id="saved-position" role="group" aria-label="Saved chess position"></div>
+    <div class="move-table" aria-label="Recorded moves">
+      <div class="table-heading"><span>No.</span><span>White</span><span>Black</span></div>
+      <div id="saved-game-moves"></div>
+      <p class="saved-game-empty" id="saved-game-empty">No moves recorded.</p>
+    </div>
+  </div>
+</dialog>
+
 <template id="player-template">
   <div class="player">
     <div class="avatar" aria-hidden="true"></div>
@@ -116,6 +140,12 @@
 </template>
 <template id="square-template">
   <button class="square" type="button" aria-pressed="false"><img class="piece" alt="" aria-hidden="true"></button>
+</template>
+<template id="saved-square-template">
+  <span class="square" role="img"><img class="piece" alt="" aria-hidden="true"></span>
+</template>
+<template id="saved-match-template">
+  <li><button class="saved-match" type="button"><strong data-match-players></strong><time></time><span data-match-code></span></button></li>
 </template>
 <template id="move-template">
   <div class="move-row"><span data-move-number></span><span data-white-move></span><span data-black-move></span></div>

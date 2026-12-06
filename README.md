@@ -1,4 +1,36 @@
-# Chess Software — Regalia
+<h1 align="center">Chess Software · Regalia</h1>
+
+<p align="center">
+  <strong>Multiplayer chess in the browser</strong><br>
+  Create a room, play a friend, and revisit your saved games.
+</p>
+
+<p align="center">
+  <img alt="Java 27" src="https://img.shields.io/badge/Java-27-E76F00?style=flat-square">
+  <img alt="Maven 3.10.0" src="https://img.shields.io/badge/Maven-3.10.0-C71A36?style=flat-square">
+  <img alt="Javalin 7.2.4" src="https://img.shields.io/badge/Javalin-7.2.4-1769AA?style=flat-square">
+  <img alt="Gson 2.14.0" src="https://img.shields.io/badge/Gson-2.14.0-6A49B9?style=flat-square">
+  <img alt="SQLite JDBC 3.54.1.0" src="https://img.shields.io/badge/SQLite_JDBC-3.54.1.0-23658A?style=flat-square">
+  <img alt="NGINX 1.30.6" src="https://img.shields.io/badge/NGINX-1.30.6-167D46?style=flat-square">
+  <img alt="Docker Compose 5.6.0" src="https://img.shields.io/badge/Docker_Compose-5.6.0-176CB3?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#run-the-six-containers">Quick start</a> ·
+  <a href="#communication-contract">HTTP contract</a> ·
+  <a href="#required-screenshots">Screenshots</a> ·
+  <a href="#verification">Tests</a>
+</p>
+
+## Table of contents
+
+|   | Section |   | Section |
+| :---: | --- | :---: | --- |
+| 1 | [Delivery objective](#delivery-objective) | 6 | [Data model and connecting users](#data-model-and-connecting-users) |
+| 2 | [Dependencies, build and execution](#dependencies-build-and-execution) | 7 | [Match history](#read-only-match-queries) |
+| 3 | [Delivery structure and main classes](#delivery-structure-and-main-classes) | 8 | [Incorporated idea](#incorporated-idea) |
+| 4 | [System architecture](#system-architecture) | 9 | [Required screenshots](#required-screenshots) |
+| 5 | [Communication contract](#communication-contract) | 10 | [Verification](#verification) |
 
 ## Delivery objective
 
@@ -9,15 +41,16 @@ Build a chess application where two users connect through a shared room code, pl
 | Dependency | Version or use |
 | --- | --- |
 | JDK | 27 |
-| Maven | Builds the seven modules and resolves dependencies |
+| Maven | 3.10.0 in the Docker build image |
 | Gson | 2.14.0, backend JSON serialization |
 | Javalin | 7.2.4, HTTP servers |
 | SLF4J Simple | 2.0.20, server logging |
-| SQLite JDBC | 3.54.1.0, room, player and account storage |
+| SQLite JDBC | 3.54.1.0, room, match, player and account storage |
 | Password4j | 1.8.4, Argon2id password hashing in registration and verification in authentication |
 | JUnit Jupiter | 5.11.4, automated tests only |
-| Node.js | 24, optional frontend tests only; no frontend server or npm packages required |
-| Docker and Compose | Builds and runs NGINX and five Java services |
+| Node.js | 24.20.0 used to run the optional frontend tests |
+| NGINX | 1.30.6-alpine, serves the frontend and forwards HTTP requests |
+| Docker Compose | 5.6.0 used to validate the deployment configuration |
 
 From the repository root:
 
@@ -282,6 +315,10 @@ player identifier from the verified session and ignores client-supplied player i
 that the session still belongs to the same player before returning the list. An absent, expired or
 revoked session returns `401`; an unavailable matches-service or invalid history response returns
 `503`. The route is available when `REGALIA_MATCHES_ORIGIN` is configured, including in Compose.
+
+In the browser, open **History** to see saved games for the current player. Select a game to see its
+saved position and moves in a read-only dialog. The active room stays selected. Older rooms appear
+after they are imported or added to the catalog by a coordinated room entry.
 
 Verify the game adapters and their source modules with:
 
