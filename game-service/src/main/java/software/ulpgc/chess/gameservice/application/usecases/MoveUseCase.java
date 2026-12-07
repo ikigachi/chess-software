@@ -17,6 +17,10 @@ public class MoveUseCase {
     public Room execute(String code, User user, Move move) {
         Room room = repository.findByCode(code)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + code));
+        return execute(room, user, move);
+    }
+
+    public Room execute(Room room, User user, Move move) {
         Room moved = room.move(user, move);
         repository.save(moved);
         return moved;

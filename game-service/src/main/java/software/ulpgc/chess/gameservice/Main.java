@@ -43,8 +43,11 @@ public class Main {
             var internalCreation = coordinatorToken == null ? null
                     : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter, repository);
             var history = matches == null ? null : new MatchHistoryApiHandler(matches, sessions, codec);
+            String stockfishPath = System.getenv("REGALIA_STOCKFISH_PATH");
+            var duels = stockfishPath == null || stockfishPath.isBlank() ? null
+                    : new StockfishDuelUseCases(repository, new StockfishEngine(Path.of(stockfishPath)));
             GameHttpServer server = new GameHttpServer(port, api,
-                    new GameApiHandler(create, createOnce, get, move, sessions, codec, matches), profiles,
+                    new GameApiHandler(create, createOnce, get, move, sessions, codec, matches, duels), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), internalCreation, history);
             try {
                 server.start(args.length > 3 ? args[3] : "127.0.0.1");

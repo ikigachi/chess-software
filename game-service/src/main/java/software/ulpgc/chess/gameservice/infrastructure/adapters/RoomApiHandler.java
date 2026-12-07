@@ -122,7 +122,8 @@ public final class RoomApiHandler implements Handler {
 
     private void snapshot(Context context, BrowserSessions.Session session, Room room, String message) {
         boolean whiteConnected = room != null && sessions.isPresent(room.code(), room.white());
-        boolean blackConnected = room != null && sessions.isPresent(room.code(), room.black());
+        boolean blackConnected = room != null && (StockfishDuelUseCases.isStockfishDuel(room)
+                || sessions.isPresent(room.code(), room.black()));
         HttpResponses.json(context, 200, codec.snapshot(room, session.user, session.token, message,
                 whiteConnected, blackConnected));
     }

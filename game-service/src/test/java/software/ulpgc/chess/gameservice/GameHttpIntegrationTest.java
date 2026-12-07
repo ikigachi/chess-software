@@ -6,6 +6,7 @@ import io.javalin.Javalin;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.ports.ChessEngine;
 import software.ulpgc.chess.gameservice.application.ports.MatchCreator;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
@@ -31,6 +32,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -60,6 +62,11 @@ class GameHttpIntegrationTest {
     }
 
     private <R extends RoomRepository & RoomCreationStore> void start(R repository, Clock clock, MatchCreator matches) throws Exception {
+        start(repository, clock, matches, null);
+    }
+
+    private <R extends RoomRepository & RoomCreationStore> void start(
+            R repository, Clock clock, MatchCreator matches, ChessEngine engine) throws Exception {
         playerServer = createPlayerHttpServer(0);
         playerServer.start();
         playerIdentity = new HttpPlayerService(playerServer.uri());
@@ -69,9 +76,10 @@ class GameHttpIntegrationTest {
         rooms = new GetRoomUseCase(repository);
         RoomApiHandler api = new RoomApiHandler(rooms, new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository)),
                 sessions, new RoomJsonCodec());
+        var duels = engine == null ? null : new StockfishDuelUseCases(repository, engine);
         server = new GameHttpServer(0, api,
                 new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), rooms,
-                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches),
+                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches, duels),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerIdentity, playerIdentity), sessions, new RoomJsonCodec()),
                 new BrowserAccountApiHandler(accountAccess, sessions));
         server.start();
@@ -131,6 +139,36 @@ class GameHttpIntegrationTest {
         } finally {
             confirm.complete(null);
         }
+    }
+
+    @Test void stockfishDuelSavesBothMovesAfterTheEngineRecovers() throws Exception {
+        stop();
+        var enginePosition = new AtomicReference<Game>();
+        start(new InMemoryRoomRepository(), Clock.systemUTC(), null, game -> {
+            if (enginePosition.getAndSet(game) == null) throw new IllegalStateException("Engine unavailable");
+            return Optional.of(new Move(Square.at("e7"), Square.at("e5")));
+        });
+        String path = "/api/stockfish/games/DUEL01";
+        String whiteToken = token(white);
+        String blackToken = token(black);
+        var create = HttpRequest.newBuilder(server.uri().resolve(path))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"name\":\"Alice\",\"token\":\"%s\"}".formatted(whiteToken))).build();
+        var created = white.send(create, HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, created.statusCode());
+        assertEquals("Stockfish", data(created).getAsJsonObject("room").getAsJsonObject("black").get("name").getAsString());
+        assertEquals(400, joinRoom(black, blackToken, "DUEL01", "Outsider").statusCode());
+        assertEquals(400, move(black, "DUEL01", blackToken, "e2", "e4").statusCode());
+        assertNull(enginePosition.get());
+        assertEquals(503, move(white, "DUEL01", whiteToken, "e2", "e4").statusCode());
+        assertTrue(rooms.execute("DUEL01").game().moves().isEmpty());
+        assertEquals(200, move(white, "DUEL01", whiteToken, "e2", "e4").statusCode());
+        assertEquals(List.of(new Move(Square.at("e2"), Square.at("e4"))), enginePosition.get().moves());
+        var resumed = white.send(create, HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, resumed.statusCode());
+        assertEquals(2, data(resumed).getAsJsonObject("room").getAsJsonArray("moves").size());
+        assertEquals(Piece.BlackPawn, rooms.execute("DUEL01").game().pieceAt(Square.at("e5")));
+        assertEquals(Color.White, rooms.execute("DUEL01").game().turn());
     }
 
     private JsonObject data(HttpResponse<String> response) {

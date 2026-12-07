@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import io.javalin.http.Context;
+import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreation;
@@ -10,6 +11,7 @@ import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCa
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
 import software.ulpgc.chess.gameservice.application.usecases.GetRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
+import software.ulpgc.chess.gameservice.application.usecases.StockfishDuelUseCases;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
@@ -27,6 +29,7 @@ public final class GameApiHandler {
     private final BrowserSessions sessions;
     private final RoomJsonCodec codec;
     private final MatchCreator matches;
+    private final StockfishDuelUseCases duels;
 
     public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
                           BrowserSessions sessions, RoomJsonCodec codec) {
@@ -35,6 +38,11 @@ public final class GameApiHandler {
 
     public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
                           BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches) {
+        this(create, createOnce, get, move, sessions, codec, matches, null);
+    }
+
+    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
+                          BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches, StockfishDuelUseCases duels) {
         this.create = Objects.requireNonNull(create);
         this.createOnce = Objects.requireNonNull(createOnce);
         this.get = Objects.requireNonNull(get);
@@ -42,6 +50,7 @@ public final class GameApiHandler {
         this.sessions = Objects.requireNonNull(sessions);
         this.codec = Objects.requireNonNull(codec);
         this.matches = matches;
+        this.duels = duels;
     }
 
     public void retrieve(Context context) {
@@ -110,25 +119,63 @@ public final class GameApiHandler {
 
     private record CreationSession(BrowserSessions.Session session, String previousCode, String code, User user) {}
 
-    public void move(Context context) throws IOException {
+    void startStockfishDuel(Context context) throws IOException {
         String body = jsonBody(context);
         if (body == null) return;
-        var request = codec.moveRequest(body);
+        if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
+        var request = codec.createRequest(body);
         var session = sessions.getOrCreateSession(context);
         if (!session.token.equals(request.token())) {
             error(context, 403, ApiMessages.INVALID_TOKEN);
             return;
         }
-        String code = context.pathParam("id").toUpperCase(Locale.ROOT);
-        Room room;
+        String code = normalizeCreationCode(context.pathParam("code"));
+        User player = new User(session.user.id(), request.name());
         try {
-            room = move.execute(code, session.user, request.toMove());
-        } catch (IllegalArgumentException exception) {
-            if (!exception.getMessage().startsWith("Room not found:")) throw exception;
-            error(context, 404, "Game not found.");
-            return;
+            showCreatedRoom(context, session, player, duels.createOrResume(code, player));
+        } catch (RoomCreationConflictException exception) {
+            error(context, 409, exception.getMessage());
         }
-        HttpResponses.json(context, 200, codec.game(room));
+    }
+
+    void move(Context context, Object roomLock) throws IOException {
+        String body = jsonBody(context);
+        if (body == null) return;
+        var request = codec.moveRequest(body);
+        String code = context.pathParam("id").toUpperCase(Locale.ROOT);
+        BrowserSessions.Session session;
+        User player;
+        Room room;
+        Move requestedMove;
+        synchronized (roomLock) {
+            session = sessions.getOrCreateSession(context);
+            if (!session.token.equals(request.token())) {
+                error(context, 403, ApiMessages.INVALID_TOKEN);
+                return;
+            }
+            player = session.user;
+            requestedMove = request.toMove();
+            try {
+                room = get.execute(code);
+            } catch (IllegalArgumentException exception) {
+                error(context, 404, "Game not found.");
+                return;
+            }
+            if (!StockfishDuelUseCases.isStockfishDuel(room)) {
+                HttpResponses.json(context, 200, codec.game(move.execute(room, player, requestedMove)));
+                return;
+            }
+        }
+        if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
+        Room updated = duels.prepareTurn(room, player, requestedMove);
+        synchronized (roomLock) {
+            sessions.verifyActivePlayer(context, session, request.token(), player);
+            if (!duels.saveTurnIfCurrent(room, updated)) {
+                error(context, 409, "The game has changed. Reload the board before moving.");
+                return;
+            }
+            HttpResponses.json(context, 200, codec.game(updated));
+        }
     }
 
     private String normalizeCreationCode(String code) {

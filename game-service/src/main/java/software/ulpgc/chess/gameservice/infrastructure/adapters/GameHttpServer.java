@@ -11,6 +11,8 @@ import java.util.Objects;
 
 public final class GameHttpServer implements AutoCloseable {
     private static final String GAMES_PATH = "/games";
+    private static final String GAME_PATH = "/games/{id}";
+    private static final String STOCKFISH_DUEL_PATH = "/api/stockfish/games/{code}";
     private static final String ROOM_ENTRY_PATH = "/api/rooms/participants";
     private static final String ROOM_VIEW_PATH = "/api/rooms/view";
     private static final String MATCH_HISTORY_PATH = "/api/matches";
@@ -40,6 +42,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
             config.router.handlerWrapper(endpoint -> MATCH_HISTORY_PATH.equals(endpoint.path) ||
+                    endpoint.method == HandlerType.PUT && GAME_PATH.equals(endpoint.path) ||
                     endpoint.method == HandlerType.POST && (GAMES_PATH.equals(endpoint.path) || ROOM_ENTRY_PATH.equals(endpoint.path))
                     ? endpoint.handler : context -> {
                         synchronized (roomLock) { endpoint.handler.handle(context); }
@@ -52,8 +55,9 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.delete("/api/session", accounts::logout);
             config.routes.post("/api/accounts", accounts::registerAccount);
             config.routes.delete("/api/accounts/current", accounts::deactivateAccount);
-            config.routes.get("/games/{id}", games::retrieve);
-            config.routes.put("/games/{id}", games::move);
+            config.routes.get(GAME_PATH, games::retrieve);
+            config.routes.put(GAME_PATH, context -> games.move(context, roomLock));
+            config.routes.put(STOCKFISH_DUEL_PATH, games::startStockfishDuel);
             config.routes.post(GAMES_PATH, context -> games.create(context, roomLock));
             config.routes.post(ROOM_ENTRY_PATH, context -> rooms.enterRoom(context, roomLock));
             config.routes.delete(ROOM_VIEW_PATH, rooms::stopViewingRoom);
@@ -67,6 +71,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
                 String allowed = GAMES_PATH.equals(context.path()) ? "POST" : "GET";
                 if (context.path().startsWith("/games/") || context.path().equals("/api/profile")) allowed = "GET, PUT";
+                if (context.path().startsWith("/api/stockfish/games/")) allowed = "PUT";
                 if (context.path().equals("/api/session")) allowed = "GET, POST, DELETE";
                 if (context.path().equals("/api/accounts")) allowed = "POST";
                 if (context.path().equals("/api/accounts/current") || context.path().equals(ROOM_VIEW_PATH)) allowed = "DELETE";
