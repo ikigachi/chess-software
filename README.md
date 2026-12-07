@@ -92,7 +92,7 @@ Only NGINX publishes a host port, bound to `127.0.0.1`. The five Java services l
 | `matches-data` | `/data/matches.sqlite`, written only by matches-service |
 | `accounts-data` | `/data/accounts.sqlite`, shared by registration and authentication with separate table ownership |
 
-Docker volumes are separate from direct Java `.regalia` files. Existing local databases are not imported automatically. All Java containers use the same non-root UID, allowing the two account services to access their shared volume. Registration creates the account schema; authentication starts after it and uses `restart: on-failure` if schema initialization has not finished. This is startup recovery, not a health check. Volumes preserve profiles, games, accounts and session digests across container recreation.
+Docker volumes and direct Java `.regalia` files store separate deployments. All Java containers use the same non-root UID, allowing the two account services to access their shared volume. Registration creates the account schema; authentication starts after it and uses `restart: on-failure` if schema initialization has not finished. This is startup recovery, not a health check. Volumes preserve profiles, games, accounts and session digests across container recreation.
 
 For a web entry point on port 8090, set this variable in PowerShell before starting Compose:
 
@@ -305,7 +305,7 @@ In Compose, matches-service is reached through its internal origin. The browser 
 recorded as White or Black. Each entry contains the room code, game identifier, original UTC creation
 time and recorded participants. The list is ordered from newest to oldest, using room code to break
 ties, and returns an empty array when the player has no catalog entries. It reads only SQLite and
-works while game-service is offline. Older rooms appear after import or a coordinated entry.
+works while game-service is offline.
 The route requires the gateway bearer configured in `REGALIA_GAME_GATEWAY_TOKEN` and is reachable
 only through the direct matches-service origin.
 
@@ -317,8 +317,8 @@ revoked session returns `401`; an unavailable matches-service or invalid history
 `503`. The route is available when `REGALIA_MATCHES_ORIGIN` is configured, including in Compose.
 
 In the browser, open **History** to see saved games for the current player. Select a game to see its
-saved position and moves in a read-only dialog. The active room stays selected. Older rooms appear
-after they are imported or added to the catalog by a coordinated room entry.
+saved position and moves in a read-only dialog. The active room stays selected. Coordinated room
+creation and entry record rooms in the catalog automatically.
 
 Verify the game adapters and their source modules with:
 
@@ -624,24 +624,7 @@ the public participant route uses the local entry use case.
 After game-service confirms entry, matches-service records the game reference, the original creation
 time and the saved participant names. If a catalog entry already exists for a waiting room, the join
 fills its Black seat. A late reply cannot erase that seat. If the catalog write fails, the caller
-receives `503` and can repeat the join as the same player to finish recording it. Older rooms can enter
-the catalog through a coordinated join or an import.
-
-#### Import an existing room catalog
-
-Use a consistent SQLite snapshot of the game-service database. Take a SQLite backup or stop the writer
-before copying the database. In IntelliJ, run `software.ulpgc.chess.matchesservice.Main` with the
-matches-service module and these program arguments from the repository root.
-
-```text
---import-rooms .regalia/rooms-snapshot.sqlite .regalia/matches.sqlite
-```
-
-The command opens the snapshot read-only and writes the room code, game identifier, historical participants
-and creation time to `match_catalog` in the destination. It prints the number of records added and exits.
-An identical rerun adds zero records. A differing record with the same code aborts the transaction and
-leaves the previous catalog intact. The game database remains the source of moves and the running
-services continue to use their existing room storage until the cutover.
+receives `503` and can repeat the join as the same player to finish recording it.
 
 `RoomRepository.save` is currently the persistence boundary for both the room and its complete move history. SQLite commits these values together and rolls back a failed write. `Main` injects that repository into the use cases. The HTTP server serializes operations within one process; the repository port currently provides no compare-and-set version or multi-process coordination guarantee. Running more game-service replicas therefore requires additional session and concurrency work.
 
@@ -714,7 +697,7 @@ Run the Java checks that do not require Docker from the repository root:
 mvn test
 ```
 
-The Java suites contain 267 cases, including seven opt-in deployment checks. The browser history checks cover account recovery, identity isolation and deactivation. The history check covers gateway authentication, both seats, historical names, newest-first order and queries while game-service is offline. Match queries cover imported dates, rooms outside the catalog and inconsistent or unavailable catalog data. The room catalog checks cover historical dates and names, repeated entry, and late or conflicting confirmations. The room import change passed 260 cases in the matches-service reactor, including three checks for preservation, conflict rollback and invalid paths. The room-entry checks cover gateway authentication, existing rooms, concurrent claims for Black, re-entry and a temporary coordinator outage. The coordinated creation change passed the Java reactor, including the Docker suite and a focused regression check for delayed creation while the browser selects a different room. Two new rejection checks cover release and recovery after restart, atomic rollback, and retention of later or confirmed reservations. Two creation-coordination checks cover a lost game reply and a failed confirmation write, preserving the original game on retry. Four new storage checks cover reopening a pending reservation, preserved game references, exclusive room codes, conflicting assignments and a failed confirmation that can be retried. Two additional integration cases cover the trusted gateway handoff, retry confirmation, conflicting actors and rejection before game creation. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, rejected requests with former guest credentials, failed dependencies and rejected writes. The seven Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login, profile and history recovery. They also verify that browser creation uses matches-service and preserves the room and moves when that container is recreated. The suite also covers the direct game API, registration, authentication, chess rules and repository contracts.
+The Java suites contain 264 cases, including seven opt-in deployment checks. The browser history checks cover account recovery, identity isolation and deactivation. The history check covers gateway authentication, both seats, historical names, newest-first order and queries while game-service is offline. Match queries cover recorded dates, rooms outside the catalog and inconsistent or unavailable catalog data. The room catalog checks cover historical dates and names, repeated entry, and late or conflicting confirmations. The room-entry checks cover gateway authentication, existing rooms, concurrent claims for Black, re-entry and a temporary coordinator outage. The coordinated creation change passed the Java reactor, including the Docker suite and a focused regression check for delayed creation while the browser selects a different room. Two new rejection checks cover release and recovery after restart, atomic rollback, and retention of later or confirmed reservations. Two creation-coordination checks cover a lost game reply and a failed confirmation write, preserving the original game on retry. Four new storage checks cover reopening a pending reservation, preserved game references, exclusive room codes, conflicting assignments and a failed confirmation that can be retried. Two additional integration cases cover the trusted gateway handoff, retry confirmation, conflicting actors and rejection before game creation. Three creation-client cases cover an authenticated retry against game-service, preserved moves, conflict handling, false confirmations and redirect handling. The 24 game-service cases for internal creation cover coordinator authentication, browser session isolation, keyed retries, conflicts, rejected input, transport limits and unavailable storage. Four added HTTP cases cover keyed creation, preserved history and session state, storage failure and restart recovery, another browser using the same account and expired-account rejection. Six added creation checks cover both adapters, conflicting requests, distinct game identifiers, retained history, concurrent retries, additive schema initialization, restart recovery and transaction rollback. The new coverage includes nine public account-permission HTTP scenarios against the four independent services and a malformed account-response adapter check. They cover registration, cookie and CSRF handling, historical identity and names, login in another browser, restart recovery, logout with a missing account cookie, expiry, deactivation, rejected requests with former guest credentials, failed dependencies and rejected writes. The seven Docker checks cover frontend assets, proxy contracts, guest recovery, service failures and account login, profile and history recovery. They also verify that browser creation uses matches-service and preserves the room and moves when that container is recreated. The suite also covers the direct game API, registration, authentication, chess rules and repository contracts.
 
 To verify the disconnection notice, set one browser window to Offline in its developer tools. Wait for the other player to see the notice, then restore the connection. Both players can continue with the same turn and move history.
 

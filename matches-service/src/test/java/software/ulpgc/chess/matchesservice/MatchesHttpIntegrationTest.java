@@ -22,7 +22,6 @@ import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatch
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchHistoryHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
-import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalogImporter;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
 import java.net.http.HttpClient;
@@ -34,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -111,7 +111,7 @@ class MatchesHttpIntegrationTest {
                     statement.executeUpdate("CREATE TRIGGER reject_" + table + "_" + operation + " BEFORE " + operation
                             + " ON " + table + " BEGIN SELECT RAISE(ABORT, 'Queries must not write'); END");
         }
-        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        recordMatch(original, repository.createdAt(original.code()));
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
              var statement = connection.createStatement()) {
             for (String operation : new String[] {"INSERT", "UPDATE", "DELETE"})
@@ -183,10 +183,10 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void anInconsistentOrUnreadableCatalogReturns503() throws Exception {
-        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        new SqliteMatchCatalog(creationDatabasePath()).record(new RecordedMatch(
+                original.code(), "unrelated-game", original.white(), original.black(), repository.createdAt(original.code())));
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
              var statement = connection.createStatement()) {
-            statement.executeUpdate("UPDATE match_catalog SET game_id = 'unrelated-game' WHERE code = 'ABC123'");
             assertEquals(503, query("ABC123").statusCode());
             statement.executeUpdate("DROP TABLE match_catalog");
             assertEquals(503, query("ABC123").statusCode());
@@ -195,19 +195,11 @@ class MatchesHttpIntegrationTest {
     }
 
     @Test void theTrustedGatewayCanListBothSeatsByPlayerIdWhileGameServiceIsOffline() throws Exception {
-        repository.save(Room.create("OLDER", new User("alice", "Older name")));
-        repository.save(Room.create("NEWER", new User("carol", "Recorded Carol")).join(new User("alice", "Newer name")));
-        repository.save(Room.create("UNRELATED", new User("different-alice", "Recorded Alice")));
-        try (var connection = database.openConnection(); var statement = connection.createStatement()) {
-            statement.executeUpdate("""
-                    UPDATE rooms SET created_at = CASE code
-                        WHEN 'OLDER' THEN '2024-01-02 03:04:05'
-                        WHEN 'NEWER' THEN '2026-01-02 03:04:05'
-                        ELSE '2025-01-02 03:04:05'
-                    END
-                    """);
-        }
-        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        recordMatch(Room.create("OLDER", new User("alice", "Older name")), Instant.parse("2024-01-02T03:04:05Z"));
+        recordMatch(Room.create("NEWER", new User("carol", "Recorded Carol")).join(new User("alice", "Newer name")),
+                Instant.parse("2026-01-02T03:04:05Z"));
+        recordMatch(Room.create("UNRELATED", new User("different-alice", "Recorded Alice")), Instant.parse("2025-01-02T03:04:05Z"));
+        recordMatch(original, Instant.parse("2025-01-02T03:04:05Z"));
         source.close();
         source = null;
         var catalog = new SqliteMatchCatalog(creationDatabasePath());
@@ -406,13 +398,13 @@ class MatchesHttpIntegrationTest {
         return coordinator;
     }
 
-    @Test void internalEntryAuthenticatesTheGatewayAndUpdatesTheImportedMatchWithTheSavedParticipant() throws Exception {
+    @Test void internalEntryAuthenticatesTheGatewayAndUpdatesTheWaitingMatchWithTheSavedParticipant() throws Exception {
         var waiting = Room.create("JOIN01", MATCH_CREATOR);
         repository.save(waiting);
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
             statement.executeUpdate("UPDATE rooms SET created_at = '2025-03-04 05:06:07' WHERE code = 'JOIN01'");
         }
-        new SqliteMatchCatalogImporter().importRooms(directory.resolve("rooms.sqlite"), creationDatabasePath());
+        recordMatch(waiting, repository.createdAt(waiting.code()));
         var enter = new SqliteMatchCatalog(creationDatabasePath());
         try (var commands = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
              var coordinator = new MatchesHttpServer(0, matchQueries(), new InternalMatchCommandsHandler(
@@ -455,6 +447,11 @@ class MatchesHttpIntegrationTest {
     }
 
     private Path creationDatabasePath() { return directory.resolve("matches.sqlite"); }
+
+    private void recordMatch(Room room, Instant createdAt) {
+        new SqliteMatchCatalog(creationDatabasePath()).record(
+                new RecordedMatch(room.code(), room.game().id(), room.white(), room.black(), createdAt));
+    }
 
     private GetMatchUseCase matchQueries() {
         return new GetMatchUseCase(games, new SqliteMatchCatalog(creationDatabasePath()));

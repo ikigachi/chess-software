@@ -6,6 +6,7 @@ import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
 import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCreationStore.CreationConflict;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
 
 import java.nio.file.Path;
@@ -123,6 +124,17 @@ class SqliteMatchCreationStoreTest {
         var confirmed = store.confirm("second-key", new RecordedMatch("ROOM01", "GAME01", bob, null, Instant.EPOCH));
         assertThrows(IllegalStateException.class, () -> store.reject("second-key"));
         assertEquals(confirmed, openStore().reserve("second-key", "ROOM01", bob));
+    }
+
+    @Test void lateOrConflictingCatalogUpdatesPreserveTheRecordedOpponent() {
+        openStore();
+        var catalog = new SqliteMatchCatalog(databasePath());
+        var confirmed = new RecordedMatch("ROOM01", "game-1", alice, bob, Instant.EPOCH);
+        catalog.record(confirmed);
+        catalog.record(new RecordedMatch("ROOM01", "game-1", alice, null, Instant.EPOCH));
+        assertThrows(IllegalStateException.class, () -> catalog.record(
+                new RecordedMatch("ROOM01", "game-1", alice, new User("other", "Other"), Instant.EPOCH)));
+        assertEquals(confirmed, catalog.findByCode("ROOM01").orElseThrow());
     }
 
     private MatchCreation tryToReserve(SqliteMatchCreationStore store, String key, User creator, CountDownLatch ready,

@@ -11,10 +11,6 @@ import java.nio.file.Path;
 
 public final class Main {
     public static void main(String[] args) {
-        if (args.length > 0 && args[0].equals("--import-rooms")) {
-            importRooms(args);
-            return;
-        }
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 8085;
         URI gameOrigin = URI.create(args.length > 1 ? args[1] : "http://127.0.0.1:8081");
         String gatewayToken = System.getenv("REGALIA_GAME_GATEWAY_TOKEN");
@@ -56,12 +52,5 @@ public final class Main {
             if (commands != null) commands.close();
             throw exception;
         }
-    }
-
-    private static void importRooms(String[] args) {
-        if (args.length != 3)
-            throw new IllegalArgumentException("Usage: --import-rooms <room-snapshot.sqlite> <matches.sqlite>");
-        int imported = new SqliteMatchCatalogImporter().importRooms(Path.of(args[1]), Path.of(args[2]));
-        System.out.println("New match records imported: " + imported);
     }
 }
