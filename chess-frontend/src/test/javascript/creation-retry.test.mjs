@@ -72,6 +72,36 @@ test('a failed state refresh after acknowledgement keeps the creation request', 
   assert.equal(actions.pendingCreation, undefined);
 });
 
+test('a lost duel reply retries the same Stockfish room after reload', async context => {
+  const storage = tabStorage();
+  const writes = [];
+  let current = preview;
+  context.mock.method(globalThis, 'fetch', async (path, options) => {
+    if (path === '/api/state') return Response.json(current);
+    const code = path.split('/').at(-1);
+    assert.equal(path, `/api/stockfish/games/${code}`);
+    assert.equal(options.method, 'PUT');
+    const fields = JSON.parse(options.body);
+    writes.push({ path, ...fields });
+    current = snapshotFor({ code });
+    current.room.black = { id: 'stockfish', name: 'Stockfish' };
+    if (writes.length === 1) throw new TypeError('Reply lost after creation');
+    return Response.json({ id: code, room: current.room, pieces: {} }, { status: 201 });
+  });
+  const actions = new RoomActions(new RoomApi(), storage);
+  await assert.rejects(actions.perform('duel', { name: 'Duel player' }), /Cannot reach/);
+  const saved = JSON.parse(storage.getItem(storageKey));
+  assert.equal(saved.action, 'duel');
+  current = { ...current, token: 'csrf-2' };
+  const reloaded = new RoomActions(new RoomApi(), storage);
+  const result = await reloaded.perform('create');
+  assert.equal(result.room.black.id, 'stockfish');
+  assert.equal(result.room.code, saved.code);
+  assert.deepEqual(writes, [{ path: `/api/stockfish/games/${saved.code}`, name: 'Duel player', token: 'csrf-1' },
+    { path: `/api/stockfish/games/${saved.code}`, name: 'Duel player', token: 'csrf-2' }]);
+  assert.equal(storage.getItem(storageKey), null);
+});
+
 test('a creation cannot be replayed as another player', async () => {
   const storage = tabStorage();
   let current = preview;

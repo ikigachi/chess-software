@@ -19,6 +19,7 @@ export class RoomActions {
         const request = JSON.parse(saved);
         if (typeof request?.name !== 'string' || !request.name.trim() ||
             typeof request.playerId !== 'string' || !request.playerId ||
+            (request.action !== undefined && request.action !== 'duel') ||
             typeof request.operationKey !== 'string' || !request.operationKey.trim() || request.operationKey.length > 128 ||
             typeof request.code !== 'string' || !/^[A-Z0-9_-]{1,30}$/.test(request.code)) throw new Error();
         this.#pendingCreation = request;
@@ -75,10 +76,11 @@ export class RoomActions {
   }
 
   async perform(action, fields = {}) {
-    return this.#performOperation(() => action === 'create' ? this.#createRoom(fields) : this.#service.action(action, fields));
+    return this.#performOperation(() => action === 'create' || action === 'duel'
+      ? this.#createRoom(action, fields) : this.#service.action(action, fields));
   }
 
-  async #createRoom(fields) {
+  async #createRoom(action, fields) {
     if (this.#creationUnreadable) throw new Error('Discard the unreadable retry before creating another room.');
     const current = await this.#service.state();
     const playerId = current?.viewer?.id;
@@ -92,14 +94,18 @@ export class RoomActions {
       if (typeof fields.name !== 'string' || !fields.name.trim()) throw new Error('Enter your name before creating a room.');
       const operationKey = crypto.randomUUID();
       const request = { name: fields.name, playerId, operationKey, code: operationKey.slice(0, 6).toUpperCase() };
+      if (action === 'duel') request.action = action;
       try { this.#creationStorage.setItem(CREATION_KEY, JSON.stringify(request)); }
       catch { throw new Error('Cannot save the room request in this tab. Check browser session storage before creating a room.'); }
       this.#pendingCreation = request;
     }
     const request = this.#pendingCreation;
-    const next = await this.#service.action('create', { name: request.name, operationKey: request.operationKey, code: request.code });
+    const next = await this.#service.action(request.action ?? 'create',
+      { name: request.name, operationKey: request.operationKey, code: request.code });
     if (next?.room?.code !== request.code || next.viewer?.id !== playerId || next.room.white?.id !== playerId)
       throw new Error('The room creation could not be confirmed. Retry the same creation before starting another.');
+    if (request.action === 'duel' && next.room.black?.id !== 'stockfish')
+      throw new Error('The Stockfish opponent could not be confirmed. Retry the same duel.');
     this.#clearConfirmedCreation();
     return next;
   }
@@ -131,7 +137,7 @@ export class RoomActions {
   }
 
   async recoverAfter(action) {
-    if (action !== 'move' && action !== 'create') return;
+    if (action !== 'move' && action !== 'create' && action !== 'duel') return;
     try {
       return await this.load();
     } catch {}

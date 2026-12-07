@@ -40,7 +40,7 @@ function setBusy(value) {
   find('#creation-retry').hidden = !pendingCreation;
   find('#create-room').firstChild.textContent = pendingCreation ? 'Retry creating room ' : 'Create a room ';
   find('#create-room').disabled = value || accountBlocked || Boolean(pendingCreation?.unreadable || anotherPlayer || (pendingCreation && creationRejected));
-  for (const selector of ['#player-name', '#room-code', '#join-room'])
+  for (const selector of ['#player-name', '#room-code', '#join-room', '#stockfish-duel'])
     find(selector).disabled = value || accountBlocked || Boolean(pendingCreation);
   find('#discard-creation').disabled = value;
   find('#creation-status').textContent = !pendingCreation ? '' : pendingCreation.unreadable
@@ -218,8 +218,8 @@ function render() {
   find('#room-info').hidden = !room;
   find('#leave-area').hidden = !room;
   find('#room-code-display').textContent = room?.code || '';
-  find('#room-description').textContent = room?.black ? 'Two players, one game. Moves update automatically.'
-    : 'Waiting for your opponent. Share this code.';
+  find('#room-description').textContent = room?.black?.id === 'stockfish' ? 'Stockfish replies after your move.'
+    : room?.black ? 'Two players, one game. Moves update automatically.' : 'Waiting for your opponent. Share this code.';
   if (pendingCreation?.name) find('#player-name').value = pendingCreation.name;
   else if (!roomNameEdited) {
     const name = savedProfile?.name || snapshot.viewer?.name || 'Guest';
@@ -463,6 +463,7 @@ async function savePlayerProfile(actions) {
 
 async function performAction(actions, action, fields) {
   if (busy || accountBlocked) return;
+  const creatingRoom = action === 'create' || action === 'duel';
   setBusy(true);
   try {
     const next = await actions.perform(action, fields);
@@ -470,11 +471,11 @@ async function performAction(actions, action, fields) {
     snapshot = next;
     selected = null;
     render();
-    if (action === 'create' || action === 'leave') showPanel('room');
-    if (action === 'join') showPanel('moves');
+    if (action === 'join' || (creatingRoom && next.room?.black?.id === 'stockfish')) showPanel('moves');
+    else if (action === 'leave' || creatingRoom) showPanel('room');
     notify(positionMessage(snapshot.room) || actionMessage(action, fields));
   } catch (error) {
-    if (action === 'create') creationRejected = error.status === 400 || error.status === 409;
+    if (creatingRoom) creationRejected = error.status === 400 || error.status === 409;
     notify(error.message, true);
     if (await handleAuthorizationFailure(actions, error)) return;
     const recovered = await actions.recoverAfter(action);
@@ -484,7 +485,7 @@ async function performAction(actions, action, fields) {
       render();
     }
   } finally {
-    if (action === 'create') {
+    if (creatingRoom) {
       pendingCreation = actions.pendingCreation;
       render();
     }
@@ -494,8 +495,12 @@ async function performAction(actions, action, fields) {
 
 function actionMessage(action, fields) {
   if (action === 'refresh') return 'Game refreshed.';
-  if (action === 'create') return `Room created. Share code ${snapshot.room.code} with your opponent.`;
-  if (action === 'move') return `Move recorded: ${fields.from} → ${fields.to}.`;
+  if (action === 'create' || action === 'duel') return snapshot.room.black?.id === 'stockfish'
+    ? 'Stockfish is ready. You play White.' : `Room created. Share code ${snapshot.room.code} with your opponent.`;
+  if (action === 'move') {
+    const reply = snapshot.room?.black?.id === 'stockfish' ? snapshot.room.moves.at(-1) : null;
+    return reply ? `Stockfish played ${reply.from} → ${reply.to}.` : `Move recorded: ${fields.from} → ${fields.to}.`;
+  }
   return snapshot.message;
 }
 

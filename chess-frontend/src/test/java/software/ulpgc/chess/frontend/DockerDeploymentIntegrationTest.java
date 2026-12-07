@@ -70,6 +70,22 @@ class DockerDeploymentIntegrationTest {
         assertTrue(output.lines().anyMatch(line -> line.matches("bestmove [a-h][1-8][a-h][1-8]( .*)?")), output);
     }
 
+    @Test void stockfishPlaysBlackThroughTheProxy() throws Exception {
+        try (var browser = newBrowser()) {
+            assertTrue(send(browser, "/", "GET", null).body().contains("Play Stockfish"));
+            String token = loadState(browser).get("token").getAsString();
+            readJsonResponse(sendJson(browser, "/api/stockfish/games/DOCKER-DUEL", "PUT",
+                    Map.of("name", "Duel player", "token", token)), 201);
+            var after = recordMove(browser, "DOCKER-DUEL", token, "e2", "e4").getAsJsonObject("room");
+            assertEquals("Stockfish", after.getAsJsonObject("black").get("name").getAsString());
+            assertEquals("White", after.get("turn").getAsString());
+            assertEquals(2, after.getAsJsonArray("moves").size());
+            assertEquals(after, loadState(browser).getAsJsonObject("room"));
+            readJsonResponse(sendJson(browser, "/api/rooms/view", "DELETE", Map.of("token", token)), 200);
+            assertEquals(after, joinRoom(browser, "DOCKER-DUEL", token, "Duel player").getAsJsonObject("room"));
+        }
+    }
+
     @Test void servesStaticMarkupJavascriptAndAllPieceAssetsWithoutEmbeddingPlayerText() throws Exception {
         try (var browser = newBrowser()) {
             var response = send(browser, "/", "GET", null);

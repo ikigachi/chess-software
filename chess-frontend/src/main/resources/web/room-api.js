@@ -117,6 +117,14 @@ export class RoomApi {
         body: JSON.stringify({ code: fields.code, name: fields.name, token: this.#token })
       });
     }
+    if (action === 'duel') {
+      await this.#request(`/api/stockfish/games/${encodeURIComponent(fields.code)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: fields.name, token: this.#token })
+      });
+      return this.state();
+    }
     if (action === 'create' || action === 'move') {
       const path = action === 'create' ? '/games' : `/games/${encodeURIComponent(fields.code)}`;
       const body = action === 'create' ? { name: fields.name, operationKey: fields.operationKey, code: fields.code }
