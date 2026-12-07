@@ -62,6 +62,14 @@ class DockerDeploymentIntegrationTest {
         }
     }
 
+    @Test void runsStockfishInsideTheGameServiceContainer() throws Exception {
+        Path log = runCompose("exec", "-T", "game-service", "sh", "-c",
+                "exec \"$REGALIA_STOCKFISH_PATH\" go depth 1");
+        String output = Files.readString(log);
+        assertTrue(output.lines().anyMatch(line -> line.startsWith("Stockfish 19 ")), output);
+        assertTrue(output.lines().anyMatch(line -> line.matches("bestmove [a-h][1-8][a-h][1-8]( .*)?")), output);
+    }
+
     @Test void servesStaticMarkupJavascriptAndAllPieceAssetsWithoutEmbeddingPlayerText() throws Exception {
         try (var browser = newBrowser()) {
             var response = send(browser, "/", "GET", null);
@@ -393,7 +401,7 @@ class DockerDeploymentIntegrationTest {
         return java.util.Objects.requireNonNull(directory, "Run the Docker checks from the Maven project.");
     }
 
-    private void runCompose(String... arguments) throws Exception {
+    private Path runCompose(String... arguments) throws Exception {
         List<String> command = new ArrayList<>(List.of("docker", "compose", "-f",
                 repositoryRoot.resolve("compose.yaml").toString(), "-p", projectName));
         command.addAll(List.of(arguments));
@@ -410,6 +418,7 @@ class DockerDeploymentIntegrationTest {
         } finally {
             if (process.isAlive()) process.destroyForcibly();
         }
+        return output;
     }
 
     private void awaitGameService() throws Exception {
