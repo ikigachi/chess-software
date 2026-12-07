@@ -13,7 +13,6 @@ import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
-import software.ulpgc.chess.gameservice.infrastructure.http.RoomActionRequest;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -123,8 +122,7 @@ public final class GameApiHandler {
         String code = context.pathParam("id").toUpperCase(Locale.ROOT);
         Room room;
         try {
-            room = move.execute(code, session.user,
-                    RoomActionRequest.parseMove(request.from(), request.to(), request.promotion()));
+            room = move.execute(code, session.user, request.toMove());
         } catch (IllegalArgumentException exception) {
             if (!exception.getMessage().startsWith("Room not found:")) throw exception;
             error(context, 404, "Game not found.");

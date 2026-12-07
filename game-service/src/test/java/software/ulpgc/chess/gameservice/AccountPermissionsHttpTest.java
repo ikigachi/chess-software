@@ -88,7 +88,7 @@ class AccountPermissionsHttpTest {
         var create = new CreateRoomUseCase(rooms);
         var get = new GetRoomUseCase(rooms);
         var move = new MoveUseCase(rooms);
-        var api = new RoomApiHandler(create, get, new EnterRoomUseCase(get, new JoinRoomUseCase(rooms)), move, sessions, codec);
+        var api = new RoomApiHandler(get, new EnterRoomUseCase(get, new JoinRoomUseCase(rooms)), sessions, codec);
         game = new GameHttpServer(0, api, new GameApiHandler(create, new CreateRoomOnceUseCase(rooms), get, move, sessions, codec),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerClient, playerClient, playerClient), sessions, codec),
                 new BrowserAccountApiHandler(access, sessions));
@@ -125,7 +125,7 @@ class AccountPermissionsHttpTest {
         assertTrue(created.headers().allValues("Set-Cookie").isEmpty());
         assertEquals(401, send(alice, "/api/state", "GET", null).statusCode());
         assertEquals(401, request(alice, "/games/" + code, "PUT", Map.of("token", oldToken, "from", "e2", "to", "e4")).statusCode());
-        assertEquals(401, legacy(alice, Map.of("token", oldToken, "action", "move", "from", "e2", "to", "e4")).statusCode());
+        assertEquals(401, request(alice, "/api/rooms/view", "DELETE", Map.of("token", oldToken)).statusCode());
         assertEquals(401, send(alice, "/api/profile", "GET", null).statusCode());
         var signedIn = login(alice, "alice");
         assertEquals(playerId, signedIn.getAsJsonObject("viewer").get("id").getAsString());
@@ -356,12 +356,6 @@ class AccountPermissionsHttpTest {
         return browser.client.send(HttpRequest.newBuilder(game.uri().resolve(path)).header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
                 .build(), HttpResponse.BodyHandlers.ofString());
-    }
-    private HttpResponse<String> legacy(Browser browser, Map<String, String> fields) throws Exception {
-        String body = fields.entrySet().stream().map(entry -> URLEncoder.encode(entry.getKey(), java.nio.charset.StandardCharsets.UTF_8)
-                + "=" + URLEncoder.encode(entry.getValue(), java.nio.charset.StandardCharsets.UTF_8)).collect(java.util.stream.Collectors.joining("&"));
-        return browser.client.send(HttpRequest.newBuilder(game.uri().resolve("/api/action"))
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
     }
     private static Browser browser() {
         var cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);

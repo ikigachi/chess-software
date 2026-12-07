@@ -79,7 +79,7 @@ class MatchesHttpIntegrationTest {
         var createOnce = new CreateRoomOnceUseCase(repository);
         var move = new MoveUseCase(repository);
         var enter = new EnterRoomUseCase(get, new JoinRoomUseCase(repository));
-        var rooms = new RoomApiHandler(create, get, enter, move, sessions, codec);
+        var rooms = new RoomApiHandler(get, enter, sessions, codec);
         var handler = new GameApiHandler(create, createOnce, get, move, sessions, codec);
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
                 credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);

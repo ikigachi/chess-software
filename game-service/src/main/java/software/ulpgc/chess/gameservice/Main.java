@@ -37,7 +37,7 @@ public class Main {
         try {
             var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
             BrowserSessions sessions = new BrowserSessions(players, accountAccess);
-            RoomApiHandler api = new RoomApiHandler(create, get, enter, move, sessions, codec, matches);
+            RoomApiHandler api = new RoomApiHandler(get, enter, sessions, codec, matches);
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);
             var internalCreation = coordinatorToken == null ? null

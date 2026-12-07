@@ -92,7 +92,7 @@ class DockerDeploymentIntegrationTest {
             for (String missing : List.of("/assets/pieces/white-dragon.svg", "/unknown", "/assets/../pom.xml")) {
                 assertEquals(404, send(browser, missing, "GET", null).statusCode());
             }
-            readJsonResponse(send(browser, "/api/action", "GET", null), 405);
+            readJsonResponse(send(browser, "/api/action", "POST", "{}"), 404);
             String name = "A <script>& {{TOKEN}}";
             var created = readJsonResponse(sendJson(browser, "/games", "POST",
                     Map.of("token", preview.get("token").getAsString(), "name", name)), 201);

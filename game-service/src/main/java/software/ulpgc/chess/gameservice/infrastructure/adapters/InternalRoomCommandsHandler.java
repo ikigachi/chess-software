@@ -8,7 +8,6 @@ import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCa
 import software.ulpgc.chess.gameservice.application.usecases.EnterRoomUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
-import software.ulpgc.chess.gameservice.infrastructure.http.RoomActionRequest;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 
 import java.io.IOException;
@@ -54,9 +53,10 @@ public final class InternalRoomCommandsHandler {
     void enter(Context context) throws IOException {
         var request = readRoomCommand(context);
         if (request == null) return;
-        var entry = new RoomActionRequest("join", request.name(), request.code(), null);
-        var createdAt = roomDates.createdAt(entry.code());
-        var room = enter.execute(entry.code(), new User(request.playerId(), entry.name()));
+        var player = new User(request.playerId(), request.name());
+        var code = codec.normalizeRoomCode(request.code());
+        var createdAt = roomDates.createdAt(code);
+        var room = enter.execute(code, player);
         HttpResponses.json(context, 200, codec.recordedMatch(room, createdAt));
     }
 

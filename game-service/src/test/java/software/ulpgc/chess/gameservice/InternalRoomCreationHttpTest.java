@@ -41,7 +41,7 @@ class InternalRoomCreationHttpTest {
         var createOnce = new CreateRoomOnceUseCase(creations);
         var get = new GetRoomUseCase(repository);
         var move = new MoveUseCase(repository);
-        var rooms = new RoomApiHandler(create, get, new EnterRoomUseCase(get, new JoinRoomUseCase(repository)), move, sessions, codec);
+        var rooms = new RoomApiHandler(get, new EnterRoomUseCase(get, new JoinRoomUseCase(repository)), sessions, codec);
         var games = new GameApiHandler(create, createOnce, get, move, sessions, codec);
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(credential -> new User("visitor", "Guest"),
                 (credential, name) -> new User("visitor", name)), sessions, codec);

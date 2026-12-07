@@ -45,7 +45,6 @@ public final class GameHttpServer implements AutoCloseable {
                         synchronized (roomLock) { endpoint.handler.handle(context); }
                     });
             config.routes.get("/api/state", rooms);
-            config.routes.post("/api/action", rooms);
             config.routes.get("/api/profile", profiles);
             config.routes.put("/api/profile", profiles);
             config.routes.get("/api/session", accounts::loadSession);
@@ -66,7 +65,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
-                String allowed = context.path().equals("/games") || context.path().equals("/api/action") ? "POST" : "GET";
+                String allowed = GAMES_PATH.equals(context.path()) ? "POST" : "GET";
                 if (context.path().startsWith("/games/") || context.path().equals("/api/profile")) allowed = "GET, PUT";
                 if (context.path().equals("/api/session")) allowed = "GET, POST, DELETE";
                 if (context.path().equals("/api/accounts")) allowed = "POST";

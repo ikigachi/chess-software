@@ -12,25 +12,20 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public final class RoomApiHandler implements Handler {
-    private final CreateRoomUseCase create;
     private final GetRoomUseCase get;
     private final EnterRoomUseCase enter;
-    private final MoveUseCase move;
     private final BrowserSessions sessions;
     private final RoomJsonCodec codec;
     private final MatchRoomEntry matches;
 
-    public RoomApiHandler(CreateRoomUseCase create, GetRoomUseCase get, EnterRoomUseCase enter,
-                          MoveUseCase move, BrowserSessions sessions, RoomJsonCodec codec) {
-        this(create, get, enter, move, sessions, codec, null);
+    public RoomApiHandler(GetRoomUseCase get, EnterRoomUseCase enter, BrowserSessions sessions, RoomJsonCodec codec) {
+        this(get, enter, sessions, codec, null);
     }
 
-    public RoomApiHandler(CreateRoomUseCase create, GetRoomUseCase get, EnterRoomUseCase enter,
-                          MoveUseCase move, BrowserSessions sessions, RoomJsonCodec codec, MatchRoomEntry matches) {
-        this.create = Objects.requireNonNull(create);
+    public RoomApiHandler(GetRoomUseCase get, EnterRoomUseCase enter, BrowserSessions sessions, RoomJsonCodec codec,
+                          MatchRoomEntry matches) {
         this.get = Objects.requireNonNull(get);
         this.enter = Objects.requireNonNull(enter);
-        this.move = Objects.requireNonNull(move);
         this.sessions = Objects.requireNonNull(sessions);
         this.codec = Objects.requireNonNull(codec);
         this.matches = matches;
@@ -42,7 +37,7 @@ public final class RoomApiHandler implements Handler {
         var fields = codec.parseRoomEntryRequest(body);
         BrowserSessions.Session session;
         String previousCode;
-        RoomActionRequest request;
+        String code;
         User player;
         synchronized (roomLock) {
             session = sessions.getOrCreateSession(context);
@@ -50,31 +45,31 @@ public final class RoomApiHandler implements Handler {
                 error(context, 403, ApiMessages.INVALID_TOKEN, session);
                 return;
             }
-            request = new RoomActionRequest("join", fields.name(), fields.code(), null);
-            player = new User(session.user.id(), request.name());
+            player = new User(session.user.id(), fields.name());
+            code = codec.normalizeRoomCode(fields.code());
             if (matches == null) {
-                showJoinedRoom(context, session, request, player, enter.execute(request.code(), player));
+                showJoinedRoom(context, session, player, enter.execute(code, player));
                 return;
             }
             previousCode = session.code;
         }
 
-        String gameId = matches.enter(request.code(), player);
+        String gameId = matches.enter(code, player);
         synchronized (roomLock) {
-            sessions.verifyRoomSelection(context, session, fields.token(), player, previousCode, request.code());
+            sessions.verifyRoomSelection(context, session, fields.token(), player, previousCode, code);
             Room room;
-            try { room = get.execute(request.code()); }
+            try { room = get.execute(code); }
             catch (IllegalArgumentException exception) { throw new IllegalStateException("The joined room is unavailable.", exception); }
             if (!room.game().id().equals(gameId) || !room.hasPlayer(player))
                 throw new IllegalStateException("The saved room does not match the confirmed entry.");
-            showJoinedRoom(context, session, request, player, room);
+            showJoinedRoom(context, session, player, room);
         }
     }
 
-    private void showJoinedRoom(Context context, BrowserSessions.Session session, RoomActionRequest request, User player, Room room) {
+    private void showJoinedRoom(Context context, BrowserSessions.Session session, User player, Room room) {
         session.user = player;
         session.code = room.code();
-        snapshot(context, session, room, ApiMessages.success(request, room));
+        snapshot(context, session, room, "You are in room " + room.code() + ".");
     }
 
     void stopViewingRoom(Context context) throws IOException {
@@ -86,7 +81,7 @@ public final class RoomApiHandler implements Handler {
             error(context, 403, ApiMessages.INVALID_TOKEN, session);
             return;
         }
-        clearRoomView(session);
+        session.code = null;
         sessions.markSessionActive(session);
         snapshot(context, session, null, ApiMessages.ROOM_VIEW_CLEARED);
     }
@@ -105,24 +100,11 @@ public final class RoomApiHandler implements Handler {
         return new String(body, StandardCharsets.UTF_8);
     }
 
-    @Override public void handle(Context context) throws IOException {
+    @Override public void handle(Context context) {
         BrowserSessions.Session session = null;
         try {
             session = sessions.getOrCreateSession(context);
-            if (context.path().equals("/api/state")) {
-                snapshot(context, session, current(session), "");
-                return;
-            }
-            byte[] body = context.bodyInputStream().readNBytes(8193);
-            if (body.length > 8192) { error(context, 413, ApiMessages.REQUEST_TOO_LARGE, session); return; }
-            Map<String, String> fields = FormData.decode(new String(body, StandardCharsets.UTF_8));
-            if (!session.token.equals(fields.get("token"))) {
-                error(context, 403, ApiMessages.INVALID_TOKEN, session);
-                return;
-            }
-            RoomActionRequest request = RoomActionRequest.from(fields);
-            Room room = action(session, request);
-            snapshot(context, session, room, ApiMessages.success(request, room));
+            snapshot(context, session, current(session), "");
         } catch (SecurityException exception) {
             error(context, 401, "Sign in again to continue.", null);
         } catch (IllegalArgumentException exception) {
@@ -133,27 +115,6 @@ public final class RoomApiHandler implements Handler {
             error(context, 500, ApiMessages.FAILED, session);
         }
     }
-
-    private Room action(BrowserSessions.Session session, RoomActionRequest request) {
-        return switch (request.action()) {
-            case "create", "join" -> {
-                User user = new User(session.user.id(), request.name());
-                Room room = request.action().equals("create") ? create.execute(user) : enter.execute(request.code(), user);
-                session.user = user;
-                session.code = room.code();
-                yield room;
-            }
-            case "move" -> {
-                if (session.code == null) throw new IllegalArgumentException("Enter the room code.");
-                yield move.execute(session.code, session.user, request.move());
-            }
-            case "refresh" -> current(session);
-            case "leave" -> { clearRoomView(session); yield null; }
-            default -> throw new IllegalArgumentException("Unknown action.");
-        };
-    }
-
-    private void clearRoomView(BrowserSessions.Session session) { session.code = null; }
 
     private Room current(BrowserSessions.Session session) {
         return session.code == null ? null : get.execute(session.code);

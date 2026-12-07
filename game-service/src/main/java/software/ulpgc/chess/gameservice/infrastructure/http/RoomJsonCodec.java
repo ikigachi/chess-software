@@ -52,6 +52,13 @@ public final class RoomJsonCodec {
         return readOptionalString(parseJsonObject(json), "token");
     }
 
+    public String normalizeRoomCode(String code) {
+        if (code == null || code.isBlank()) throw new IllegalArgumentException("Enter the room code.");
+        String normalized = code.strip().toUpperCase(Locale.ROOT);
+        if (normalized.length() > 30) throw new IllegalArgumentException("The room code is too long.");
+        return normalized;
+    }
+
     public MoveRequest moveRequest(String json) {
         JsonObject fields = parseJsonObject(json);
         return new MoveRequest(readOptionalString(fields, "from"), readOptionalString(fields, "to"),
@@ -84,7 +91,22 @@ public final class RoomJsonCodec {
     public record CreateRequest(String name, String token, String operationKey, String code) {}
     public record InternalRoomCommand(String operationKey, String code, String playerId, String name) {}
     public record RoomEntryRequest(String code, String name, String token) {}
-    public record MoveRequest(String from, String to, String promotion, String token) {}
+    public record MoveRequest(String from, String to, String promotion, String token) {
+        public Move toMove() {
+            return new Move(Square.at(from), Square.at(to), parsePromotion());
+        }
+
+        private Promotion parsePromotion() {
+            if (promotion == null) return null;
+            return switch (promotion.strip().toLowerCase(Locale.ROOT)) {
+                case "queen" -> Promotion.Queen;
+                case "rook" -> Promotion.Rook;
+                case "bishop" -> Promotion.Bishop;
+                case "knight" -> Promotion.Knight;
+                default -> throw new IllegalArgumentException("Choose a queen, rook, bishop, or knight for promotion.");
+            };
+        }
+    }
     public record UpdatePlayerProfileRequest(String name, String token) {}
 
     public String serializePlayerProfile(User player, String token) {

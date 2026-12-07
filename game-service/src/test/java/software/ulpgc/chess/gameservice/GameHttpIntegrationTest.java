@@ -5,8 +5,6 @@ import com.google.gson.JsonParser;
 import io.javalin.Javalin;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.ports.MatchCreator;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
@@ -69,9 +67,8 @@ class GameHttpIntegrationTest {
         var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
         BrowserSessions sessions = new BrowserSessions(playerIdentity, accountAccess, clock);
         rooms = new GetRoomUseCase(repository);
-        RoomApiHandler api = new RoomApiHandler(new CreateRoomUseCase(repository), rooms,
-                new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository)),
-                new MoveUseCase(repository), sessions, new RoomJsonCodec());
+        RoomApiHandler api = new RoomApiHandler(rooms, new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository)),
+                sessions, new RoomJsonCodec());
         server = new GameHttpServer(0, api,
                 new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), rooms,
                         new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches),
@@ -122,12 +119,9 @@ class GameHttpIntegrationTest {
                 HttpResponse.BodyHandlers.ofString());
         try {
             assertTrue(called.await(5, TimeUnit.SECONDS));
-            var otherCreation = white.sendAsync(HttpRequest.newBuilder(server.uri().resolve("/api/action"))
-                    .header("Content-Type", "application/x-www-form-urlencoded")
-                    .POST(HttpRequest.BodyPublishers.ofString(FormData.encode(Map.of(
-                            "token", token, "action", "create", "name", "Current Alice")))).build(),
+            var otherCreation = white.sendAsync(gameCreationRequest(token, "Current Alice"),
                     HttpResponse.BodyHandlers.ofString()).get(5, TimeUnit.SECONDS);
-            assertEquals(200, otherCreation.statusCode());
+            assertEquals(201, otherCreation.statusCode());
             String selected = data(otherCreation).getAsJsonObject("room").get("code").getAsString();
             confirm.complete(null);
 
@@ -137,12 +131,6 @@ class GameHttpIntegrationTest {
         } finally {
             confirm.complete(null);
         }
-    }
-
-    private HttpResponse<String> post(HttpClient client, Map<String, String> fields) throws Exception {
-        return client.send(HttpRequest.newBuilder(server.uri().resolve("/api/action"))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(FormData.encode(fields))).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonObject data(HttpResponse<String> response) {
@@ -164,21 +152,29 @@ class GameHttpIntegrationTest {
                 HttpResponse.BodyHandlers.ofString());
     }
 
-    private HttpResponse<String> move(HttpClient client, String token, String from, String to) throws Exception {
-        return post(client, Map.of("token", token, "action", "move", "from", from, "to", to));
+    private HttpResponse<String> move(HttpClient client, String code, String token, String from, String to) throws Exception {
+        return putGame(client, code, Map.of("token", token, "from", from, "to", to));
     }
 
     private HttpResponse<String> postGame(HttpClient client, String json) throws Exception {
-        return client.send(HttpRequest.newBuilder(server.uri().resolve("/games"))
+        return client.send(gameCreationRequest(json), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest gameCreationRequest(String json) {
+        return HttpRequest.newBuilder(server.uri().resolve("/games"))
                 .header("Content-Type", "application/json; charset=UTF-8")
-                .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build();
     }
 
     private HttpResponse<String> createGame(HttpClient client, String token, String name) throws Exception {
+        return client.send(gameCreationRequest(token, name), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest gameCreationRequest(String token, String name) {
         JsonObject request = new JsonObject();
         request.addProperty("name", name);
         request.addProperty("token", token);
-        return postGame(client, request.toString());
+        return gameCreationRequest(request.toString());
     }
 
     private HttpResponse<String> joinRoom(HttpClient client, String token, String code, String name) throws Exception {
@@ -461,29 +457,29 @@ class GameHttpIntegrationTest {
     @Test void twoBrowserSessionsCreateJoinMoveAndRefresh() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertTrue(created.getAsJsonObject("room").get("black").isJsonNull());
         assertTrue(created.getAsJsonObject("room").getAsJsonArray("moves").isEmpty());
         var joined = data(joinRoom(black, blackToken, code.toLowerCase(), "Bob")).getAsJsonObject("room");
         assertEquals("Alice", joined.getAsJsonObject("white").get("name").getAsString());
         assertEquals("Bob", joined.getAsJsonObject("black").get("name").getAsString());
-        assertEquals(400, post(white, Map.of("token", whiteToken, "action", "move", "from", "e2", "to", "e5")).statusCode());
-        assertEquals(400, post(white, Map.of("token", whiteToken, "action", "move", "from", "a1", "to", "a4")).statusCode());
+        assertEquals(400, move(white, code, whiteToken, "e2", "e5").statusCode());
+        assertEquals(400, move(white, code, whiteToken, "a1", "a4").statusCode());
         var unchanged = data(get(white, "/api/state"));
         assertEquals("White", unchanged.getAsJsonObject("room").get("turn").getAsString());
         assertTrue(unchanged.getAsJsonObject("room").getAsJsonArray("moves").isEmpty());
         assertEquals("WhitePawn", unchanged.getAsJsonObject("pieces").get("e2").getAsString());
-        var moved = post(white, Map.of("token", whiteToken, "action", "move", "from", "e2", "to", "e4"));
+        var moved = move(white, code, whiteToken, "e2", "e4");
         assertEquals(200, moved.statusCode());
         var first = data(moved);
         assertEquals("Black", first.getAsJsonObject("room").get("turn").getAsString());
         assertEquals("WhitePawn", first.getAsJsonObject("pieces").get("e4").getAsString());
         assertFalse(first.getAsJsonObject("pieces").has("e2"));
-        var rejected = post(white, Map.of("token", whiteToken, "action", "move", "from", "d2", "to", "d4"));
+        var rejected = move(white, code, whiteToken, "d2", "d4");
         assertEquals(400, rejected.statusCode());
-        assertEquals("It is your opponent’s turn.", data(rejected).get("message").getAsString());
-        var replied = data(post(black, Map.of("token", blackToken, "action", "move", "from", "e7", "to", "e5")));
+        assertEquals("It is not this user's turn", data(rejected).get("message").getAsString());
+        var replied = data(move(black, code, blackToken, "e7", "e5"));
         assertEquals("White", replied.getAsJsonObject("room").get("turn").getAsString());
         var moves = data(get(white, "/api/state")).getAsJsonObject("room").getAsJsonArray("moves");
         assertEquals(2, moves.size());
@@ -493,19 +489,20 @@ class GameHttpIntegrationTest {
 
     @Test void rejectsInvalidTokensAndPreservesPlayerText() throws Exception {
         String csrf = token(white);
-        var invalid = post(white, Map.of("token", "wrong", "action", "create", "name", "Alice"));
+        var invalid = createGame(white, "wrong", "Alice");
         assertEquals(403, invalid.statusCode());
-        assertEquals(csrf, data(invalid).get("token").getAsString());
-        assertEquals(403, post(white, Map.of("token", "wrong", "action", "create", "name", " ")).statusCode());
+        assertEquals(csrf, token(white));
+        assertEquals(403, createGame(white, "wrong", " ").statusCode());
         String name = "A <script>& {{TOKEN}}";
-        var created = data(post(white, Map.of("token", csrf, "action", "create", "name", name)));
-        assertEquals(name, created.getAsJsonObject("viewer").get("name").getAsString());
+        var created = data(createGame(white, csrf, name));
+        assertEquals(name, data(get(white, "/api/state")).getAsJsonObject("viewer").get("name").getAsString());
         assertEquals(name, created.getAsJsonObject("room").getAsJsonObject("white").get("name").getAsString());
-        var waiting = post(white, Map.of("token", csrf, "action", "move", "from", "e2", "to", "e4"));
+        String code = created.get("id").getAsString();
+        var waiting = move(white, code, csrf, "e2", "e4");
         assertEquals(400, waiting.statusCode());
-        assertEquals("Wait for the second player to join.", data(waiting).get("message").getAsString());
+        assertEquals("Room must have two players before moving", data(waiting).get("message").getAsString());
         assertEquals(400, joinRoom(black, token(black), "MISSING", "Bob").statusCode());
-        var left = data(post(white, Map.of("token", csrf, "action", "leave")));
+        var left = data(stopViewingRoom(white, csrf));
         assertTrue(left.get("room").isJsonNull());
         assertNotNull(rooms.execute(created.getAsJsonObject("room").get("code").getAsString()));
     }
@@ -513,10 +510,10 @@ class GameHttpIntegrationTest {
     @Test void retrievesAGameByIdWithoutJoiningOrChangingTheViewersRoom() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
-        var played = data(move(white, whiteToken, "e2", "e4"));
+        var played = data(move(white, code, whiteToken, "e2", "e4"));
         Room original = rooms.execute(code);
         HttpClient viewer = browser();
 
@@ -580,7 +577,7 @@ class GameHttpIntegrationTest {
         assertEquals(created.get("room"), current.get("room"));
         assertEquals(created.get("pieces"), current.get("pieces"));
         assertEquals(200, joinRoom(black, token(black), id, "Bob").statusCode());
-        assertEquals(200, move(white, whiteToken, "e2", "e4").statusCode());
+        assertEquals(200, move(white, id, whiteToken, "e2", "e4").statusCode());
     }
 
     @Test void invalidGameCreationPreservesTheExistingSessionAndGame() throws Exception {
@@ -609,7 +606,7 @@ class GameHttpIntegrationTest {
         assertEquals(data(get(white, "/api/state")).getAsJsonObject("viewer").get("id"),
                 data(first).getAsJsonObject("room").getAsJsonObject("white").get("id"));
         assertEquals(200, joinRoom(black, blackToken, "KEY001", "Bob").statusCode());
-        assertEquals(200, move(white, whiteToken, "e2", "e4").statusCode());
+        assertEquals(200, move(white, "KEY001", whiteToken, "e2", "e4").statusCode());
         var saved = rooms.execute("KEY001");
 
         var repeated = createGameOnce(white, whiteToken, "creation-1", "KEY001", " Alice ");
@@ -658,7 +655,7 @@ class GameHttpIntegrationTest {
         assertEquals(201, createGameOnce(white, token, "persistent-key", "KEY001", "Alice").statusCode());
         String blackToken = token(black);
         assertEquals(200, joinRoom(black, blackToken, "KEY001", "Bob").statusCode());
-        assertEquals(200, move(white, token, "e2", "e4").statusCode());
+        assertEquals(200, move(white, "KEY001", token, "e2", "e4").statusCode());
         var before = data(get(white, "/api/state"));
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
             statement.executeUpdate("""
@@ -784,7 +781,7 @@ class GameHttpIntegrationTest {
 
     @Test void concurrentJoinRequestsCannotClaimTheSameSeat() throws Exception {
         String whiteToken = token(white);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         HttpClient challenger = browser();
         var clients = List.of(black, challenger);
@@ -814,7 +811,7 @@ class GameHttpIntegrationTest {
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
         assertEquals(200, putGame(white, code, Map.of("token", whiteToken, "from", "e2", "to", "e4")).statusCode());
-        var beforeRestart = data(move(black, blackToken, "e7", "e5"));
+        var beforeRestart = data(move(black, code, blackToken, "e7", "e5"));
         stop();
         database = new SqliteDatabase(path);
         database.initialize();
@@ -837,7 +834,7 @@ class GameHttpIntegrationTest {
         assertEquals(beforeRestart.get("room"), data(reopenedWhite).get("room"));
         assertEquals(beforeRestart.get("room"), data(reopenedBlack).get("room"));
         assertEquals(beforeRestart.get("pieces"), data(reopenedWhite).get("pieces"));
-        assertEquals(200, move(white, newWhiteToken, "g1", "f3").statusCode());
+        assertEquals(200, move(white, code, newWhiteToken, "g1", "f3").statusCode());
         var continued = data(get(black, "/api/state")).getAsJsonObject("room");
         assertEquals(3, continued.getAsJsonArray("moves").size());
         assertEquals("Black", continued.get("turn").getAsString());
@@ -846,13 +843,13 @@ class GameHttpIntegrationTest {
     @Test void rejectsIgnoringCheckWithoutChangingTheGameAndAcceptsBlockingIt() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
-        assertEquals(200, move(white, whiteToken, "e2", "e4").statusCode());
-        assertEquals(200, move(black, blackToken, "e7", "e5").statusCode());
-        assertEquals(200, move(white, whiteToken, "f2", "f3").statusCode());
-        var attack = move(black, blackToken, "d8", "h4");
+        assertEquals(200, move(white, code, whiteToken, "e2", "e4").statusCode());
+        assertEquals(200, move(black, code, blackToken, "e7", "e5").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "f2", "f3").statusCode());
+        var attack = move(black, code, blackToken, "d8", "h4");
         assertEquals(200, attack.statusCode());
         var attackedRoom = data(attack).getAsJsonObject("room");
         assertTrue(attackedRoom.get("inCheck").getAsBoolean());
@@ -860,12 +857,12 @@ class GameHttpIntegrationTest {
         assertEquals(attackedRoom, data(get(white, "/api/state")).getAsJsonObject("room"));
         Room inCheck = rooms.execute(code);
 
-        var rejected = move(white, whiteToken, "a2", "a3");
+        var rejected = move(white, code, whiteToken, "a2", "a3");
         assertEquals(400, rejected.statusCode());
         assertEquals("Your king would be in check.", data(rejected).get("message").getAsString());
         assertSame(inCheck, rooms.execute(code));
 
-        var blocked = move(white, whiteToken, "g2", "g3");
+        var blocked = move(white, code, whiteToken, "g2", "g3");
         assertEquals(200, blocked.statusCode());
         var updated = data(get(black, "/api/state"));
         assertEquals("Black", updated.getAsJsonObject("room").get("turn").getAsString());
@@ -881,12 +878,12 @@ class GameHttpIntegrationTest {
         start(new InMemoryRoomRepository(), time.withZone(ZoneOffset.UTC));
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         var joined = joinRoom(black, blackToken, code, "Bob");
         assertEquals(200, joined.statusCode());
         assertPresence(data(joined), true, true);
-        var played = data(move(white, whiteToken, "e2", "e4"));
+        var played = data(move(white, code, whiteToken, "e2", "e4"));
 
         elapsed.set(15_000);
         var inactive = data(get(white, "/api/state"));
@@ -931,35 +928,34 @@ class GameHttpIntegrationTest {
         assertEquals("e2", snapshot.getAsJsonObject("room").getAsJsonArray("moves").get(0).getAsJsonObject().get("from").getAsString());
         assertEquals("WhitePawn", snapshot.getAsJsonObject("pieces").get("e4").getAsString());
         assertEquals(0, waiting.game().moves().size());
-        assertThrows(IllegalArgumentException.class, () -> FormData.decode("a=1&a=2"));
     }
 
     @Test void bothPlayersReceiveTheWinnerAfterCheckmate() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
-        assertEquals(200, move(white, whiteToken, "f2", "f3").statusCode());
-        assertEquals(200, move(black, blackToken, "e7", "e5").statusCode());
-        var beforeCheckmate = move(white, whiteToken, "g2", "g4");
+        assertEquals(200, move(white, code, whiteToken, "f2", "f3").statusCode());
+        assertEquals(200, move(black, code, blackToken, "e7", "e5").statusCode());
+        var beforeCheckmate = move(white, code, whiteToken, "g2", "g4");
         assertEquals(200, beforeCheckmate.statusCode());
         assertTrue(data(beforeCheckmate).getAsJsonObject("room").get("winner").isJsonNull());
 
-        var checkmate = move(black, blackToken, "d8", "h4");
+        var checkmate = move(black, code, blackToken, "d8", "h4");
         assertEquals(200, checkmate.statusCode());
         var finalRoom = data(checkmate).getAsJsonObject("room");
         assertEquals("Black", finalRoom.get("winner").getAsString());
         assertFalse(finalRoom.get("stalemate").getAsBoolean());
         assertEquals(4, finalRoom.getAsJsonArray("moves").size());
-        assertEquals(400, move(white, whiteToken, "a2", "a3").statusCode());
+        assertEquals(400, move(white, code, whiteToken, "a2", "a3").statusCode());
         assertEquals(finalRoom, data(get(white, "/api/state")).getAsJsonObject("room"));
     }
 
     @Test void bothPlayersReceiveStalemateWithoutAWinner() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
         var moves = List.of("e2e3", "a7a5", "d1h5", "a8a6", "h5a5", "h7h5", "a5c7", "a6h6", "h2h4", "f7f6",
@@ -967,7 +963,7 @@ class GameHttpIntegrationTest {
         for (int index = 0; index < moves.size(); index++) {
             String squares = moves.get(index);
             boolean whiteTurn = index % 2 == 0;
-            var response = move(whiteTurn ? white : black, whiteTurn ? whiteToken : blackToken,
+            var response = move(whiteTurn ? white : black, code, whiteTurn ? whiteToken : blackToken,
                     squares.substring(0, 2), squares.substring(2));
             assertEquals(200, response.statusCode(), squares);
             var room = data(response).getAsJsonObject("room");
@@ -977,35 +973,29 @@ class GameHttpIntegrationTest {
 
         var finalRoom = data(get(white, "/api/state")).getAsJsonObject("room");
         assertEquals(moves.size(), finalRoom.getAsJsonArray("moves").size());
-        assertEquals(400, move(black, blackToken, "g6", "f5").statusCode());
+        assertEquals(400, move(black, code, blackToken, "g6", "f5").statusCode());
         assertEquals(finalRoom, data(get(black, "/api/state")).getAsJsonObject("room"));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void acceptsAPromotionChoiceAndReturnsItInBothPlayersHistory(boolean json) throws Exception {
+    @Test void acceptsAPromotionChoiceAndReturnsItInBothPlayersHistory() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
         var moves = List.of("a2a4", "h7h5", "a4a5", "h5h4", "a5a6", "h4h3", "a6b7", "h3g2");
         for (int index = 0; index < moves.size(); index++) {
             String squares = moves.get(index);
             boolean whiteTurn = index % 2 == 0;
-            assertEquals(200, move(whiteTurn ? white : black, whiteTurn ? whiteToken : blackToken,
+            assertEquals(200, move(whiteTurn ? white : black, code, whiteTurn ? whiteToken : blackToken,
                     squares.substring(0, 2), squares.substring(2)).statusCode(), squares);
         }
         Room beforePromotion = rooms.execute(code);
-        var invalid = json
-                ? putGame(white, code, Map.of("token", whiteToken, "from", "b7", "to", "a8", "promotion", "king"))
-                : post(white, Map.of("token", whiteToken, "action", "move", "from", "b7", "to", "a8", "promotion", "king"));
+        var invalid = putGame(white, code, Map.of("token", whiteToken, "from", "b7", "to", "a8", "promotion", "king"));
         assertEquals(400, invalid.statusCode());
         assertSame(beforePromotion, rooms.execute(code));
 
-        var response = json
-                ? putGame(white, code, Map.of("token", whiteToken, "from", "b7", "to", "a8", "promotion", " Knight "))
-                : post(white, Map.of("token", whiteToken, "action", "move", "from", "b7", "to", "a8", "promotion", " Knight "));
+        var response = putGame(white, code, Map.of("token", whiteToken, "from", "b7", "to", "a8", "promotion", " Knight "));
         assertEquals(200, response.statusCode());
         var promoted = data(response);
         var opponent = data(get(black, "/api/state"));
@@ -1019,15 +1009,15 @@ class GameHttpIntegrationTest {
     @Test void bothPlayersSeeAnEnPassantCaptureThroughAnOrdinaryMoveRequest() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
-        assertEquals(200, move(white, whiteToken, "e2", "e4").statusCode());
-        assertEquals(200, move(black, blackToken, "a7", "a6").statusCode());
-        assertEquals(200, move(white, whiteToken, "e4", "e5").statusCode());
-        assertEquals(200, move(black, blackToken, "d7", "d5").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "e2", "e4").statusCode());
+        assertEquals(200, move(black, code, blackToken, "a7", "a6").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "e4", "e5").statusCode());
+        assertEquals(200, move(black, code, blackToken, "d7", "d5").statusCode());
 
-        var response = move(white, whiteToken, "e5", "d6");
+        var response = move(white, code, whiteToken, "e5", "d6");
         assertEquals(200, response.statusCode());
         var captured = data(response);
         var board = captured.getAsJsonObject("pieces");
@@ -1045,17 +1035,17 @@ class GameHttpIntegrationTest {
     @Test void castlingUpdatesBothPlayersAndPlayContinuesFromTheNewSquares() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, whiteToken, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
-        assertEquals(200, move(white, whiteToken, "e2", "e4").statusCode());
-        assertEquals(200, move(black, blackToken, "e7", "e5").statusCode());
-        assertEquals(200, move(white, whiteToken, "g1", "f3").statusCode());
-        assertEquals(200, move(black, blackToken, "g8", "f6").statusCode());
-        assertEquals(200, move(white, whiteToken, "f1", "e2").statusCode());
-        assertEquals(200, move(black, blackToken, "f8", "e7").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "e2", "e4").statusCode());
+        assertEquals(200, move(black, code, blackToken, "e7", "e5").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "g1", "f3").statusCode());
+        assertEquals(200, move(black, code, blackToken, "g8", "f6").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "f1", "e2").statusCode());
+        assertEquals(200, move(black, code, blackToken, "f8", "e7").statusCode());
 
-        var response = move(white, whiteToken, "e1", "g1");
+        var response = move(white, code, whiteToken, "e1", "g1");
         assertEquals(200, response.statusCode());
         var castled = data(response);
         var board = castled.getAsJsonObject("pieces");
@@ -1070,10 +1060,10 @@ class GameHttpIntegrationTest {
         assertEquals(7, opponent.getAsJsonObject("room").getAsJsonArray("moves").size());
         assertEquals("Black", opponent.getAsJsonObject("room").get("turn").getAsString());
 
-        assertEquals(200, move(black, blackToken, "e8", "g8").statusCode());
-        assertEquals(200, move(white, whiteToken, "g1", "h1").statusCode());
-        assertEquals(200, move(black, blackToken, "d7", "d6").statusCode());
-        var rookMoved = move(white, whiteToken, "f1", "e1");
+        assertEquals(200, move(black, code, blackToken, "e8", "g8").statusCode());
+        assertEquals(200, move(white, code, whiteToken, "g1", "h1").statusCode());
+        assertEquals(200, move(black, code, blackToken, "d7", "d6").statusCode());
+        var rookMoved = move(white, code, whiteToken, "f1", "e1");
         assertEquals(200, rookMoved.statusCode());
         var latest = data(rookMoved);
         assertEquals("WhiteKing", latest.getAsJsonObject("pieces").get("h1").getAsString());
@@ -1081,14 +1071,13 @@ class GameHttpIntegrationTest {
         assertEquals(11, latest.getAsJsonObject("room").getAsJsonArray("moves").size());
     }
 
-    @Test void invalidActionsPreserveSessionAndRoom() throws Exception {
+    @Test void rejectedRoomRequestsPreserveSessionAndRoom() throws Exception {
         String csrf = token(white);
-        var created = data(post(white, Map.of("token", csrf, "action", "create", "name", "Alice")));
+        var created = data(createGame(white, csrf, "Alice"));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         Room original = rooms.execute(code);
-        assertEquals(400, post(white, Map.of("token", csrf, "action", "unknown")).statusCode());
         assertEquals(400, joinRoom(white, csrf, "MISSING", "Renamed").statusCode());
-        assertEquals(400, post(white, Map.of("token", csrf, "action", "create", "name", "a".repeat(41))).statusCode());
+        assertEquals(400, createGame(white, csrf, "a".repeat(41)).statusCode());
         var current = data(get(white, "/api/state"));
         assertEquals("Alice", current.getAsJsonObject("viewer").get("name").getAsString());
         assertEquals(code, current.getAsJsonObject("room").get("code").getAsString());
@@ -1098,14 +1087,15 @@ class GameHttpIntegrationTest {
     @Test void usesCookieIdentityAndPreservesMovesAfterRejectedRequests() throws Exception {
         String whiteToken = token(white);
         String blackToken = token(black);
-        var created = data(post(white, Map.of("token", whiteToken, "action", "create", "name", " Alice ")));
+        var created = data(createGame(white, whiteToken, " Alice "));
         String code = created.getAsJsonObject("room").get("code").getAsString();
         assertEquals("Alice", created.getAsJsonObject("room").getAsJsonObject("white").get("name").getAsString());
         assertEquals(200, joinRoom(black, blackToken, " " + code.toLowerCase() + " ", "Bob").statusCode());
         Room original = rooms.execute(code);
-        assertEquals(400, post(black, Map.of("token", blackToken, "action", "move", "userId", created.getAsJsonObject("viewer").get("id").getAsString(), "from", "e2", "to", "e4")).statusCode());
-        assertEquals(400, post(white, Map.of("token", whiteToken, "action", "move", "from", "a1", "to", "a2")).statusCode());
-        assertEquals(400, post(white, Map.of("token", whiteToken, "action", "move", "from", "z9", "to", "a2")).statusCode());
+        assertEquals(400, putGame(black, code, Map.of("token", blackToken, "userId",
+                created.getAsJsonObject("room").getAsJsonObject("white").get("id").getAsString(), "from", "e2", "to", "e4")).statusCode());
+        assertEquals(400, move(white, code, whiteToken, "a1", "a2").statusCode());
+        assertEquals(400, move(white, code, whiteToken, "z9", "a2").statusCode());
         assertSame(original, rooms.execute(code));
         assertEquals(200, joinRoom(black, blackToken, code, "Bob").statusCode());
         assertSame(original, rooms.execute(code));
@@ -1125,7 +1115,10 @@ class GameHttpIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(405, wrongMethod.statusCode());
         assertEquals("Method not allowed", data(wrongMethod).get("message").getAsString());
-        var oversized = post(white, Map.of("name", "a".repeat(8193)));
+        var oversized = white.send(HttpRequest.newBuilder(server.uri().resolve("/api/rooms/view"))
+                .header("Content-Type", "application/json")
+                .method("DELETE", HttpRequest.BodyPublishers.ofString(" ".repeat(8193))).build(),
+                HttpResponse.BodyHandlers.ofString());
         assertEquals(413, oversized.statusCode());
         assertEquals("Request too large", data(oversized).get("message").getAsString());
         assertTrue(data(get(white, "/api/state")).get("room").isJsonNull());
