@@ -308,7 +308,8 @@ class AccountPermissionsHttpTest {
         assertEquals(201, created.statusCode());
         String code = json(created).get("id").getAsString();
         var second = state(bob);
-        assertEquals(200, legacy(bob, Map.of("token", token(second), "action", "join", "code", code, "name", "Recorded Bob")).statusCode());
+        assertEquals(200, request(bob, "/api/rooms/participants", "POST",
+                Map.of("token", token(second), "code", code, "name", "Recorded Bob")).statusCode());
         return code;
     }
 
