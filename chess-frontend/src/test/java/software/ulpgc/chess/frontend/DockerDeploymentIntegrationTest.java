@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -137,7 +138,7 @@ class DockerDeploymentIntegrationTest {
         }
     }
 
-    @Test void playsAndRecoversTheSameGameAndProfileAfterRecreatingTheJavaContainers() throws Exception {
+    @Test void playsAndRecoversTheSameGameProfileAndHistoryAfterRecreatingTheJavaContainers() throws Exception {
         try (var white = newBrowser(); var black = newBrowser()) {
             var whiteState = loadState(white);
             var blackState = loadState(black);
@@ -151,6 +152,12 @@ class DockerDeploymentIntegrationTest {
             recordMove(white, code, whiteToken, "e2", "e4");
             recordMove(black, code, blackToken, "e7", "e5");
             var before = loadState(white);
+            var historyEntry = awaitSavedMatch(white);
+            assertEquals(historyEntry, awaitSavedMatch(black));
+            assertEquals(code, historyEntry.get("code").getAsString());
+            assertDoesNotThrow(() -> Instant.parse(historyEntry.get("createdAt").getAsString()));
+            assertEquals("Historical Alice", historyEntry.getAsJsonObject("white").get("name").getAsString());
+            assertEquals("Bob", historyEntry.getAsJsonObject("black").get("name").getAsString());
             var updated = readJsonResponse(sendJson(white, "/api/profile", "PUT",
                     Map.of("token", whiteToken, "name", "Saved Alice")), 200);
             var after = loadState(white);
@@ -158,10 +165,20 @@ class DockerDeploymentIntegrationTest {
             assertEquals(before.get("pieces"), after.get("pieces"));
             assertEquals(updated.get("profile"), after.get("viewer"));
 
-            runCompose("up", "-d", "--no-deps", "--force-recreate", "player-service", "game-service");
+            runCompose("up", "-d", "--no-deps", "--force-recreate", "player-service", "game-service", "matches-service");
             awaitGameService();
             var restored = loadState(white);
             assertEquals(updated.get("profile"), restored.get("viewer"));
+            var restoredBlack = loadState(black);
+            assertEquals(blackState.get("viewer").getAsJsonObject().get("id"), restoredBlack.getAsJsonObject("viewer").get("id"));
+            var restoredEntry = awaitSavedMatch(white);
+            assertEquals(historyEntry, restoredEntry);
+            assertEquals(historyEntry, awaitSavedMatch(black));
+            var savedGame = readJsonResponse(send(white, "/games/" + restoredEntry.get("code").getAsString(), "GET", null), 200);
+            assertEquals(restoredEntry.get("gameId"), savedGame.get("id"));
+            assertEquals(before.get("room"), savedGame.get("room"));
+            assertEquals(before.get("pieces"), savedGame.get("pieces"));
+            assertTrue(loadState(white).get("room").isJsonNull());
             assertNotEquals(whiteToken, restored.get("token").getAsString());
             String restoredToken = restored.get("token").getAsString();
             var reopened = joinRoom(white, code, restoredToken, "Returning Alice");
@@ -405,6 +422,20 @@ class DockerDeploymentIntegrationTest {
 
     private HttpResponse<String> awaitCoordinatedCreation(HttpClient browser, Map<String, String> creation) throws Exception {
         return awaitMatchCommand(browser, "/games", creation);
+    }
+
+    private JsonObject awaitSavedMatch(HttpClient browser) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        HttpResponse<String> response;
+        do {
+            response = send(browser, "/api/matches", "GET", null);
+            if (response.statusCode() != 503) break;
+            Thread.sleep(200);
+        } while (System.nanoTime() < deadline);
+        assertEquals(200, response.statusCode(), response.body());
+        var matches = JsonParser.parseString(response.body()).getAsJsonArray();
+        assertEquals(1, matches.size());
+        return matches.get(0).getAsJsonObject();
     }
 
     private HttpResponse<String> awaitMatchCommand(HttpClient browser, String path, Map<String, String> command) throws Exception {
