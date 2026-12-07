@@ -151,6 +151,35 @@ class MatchesHttpIntegrationTest {
         assertTrue(repository.findByCode("WAIT01").orElseThrow().game().moves().isEmpty());
     }
 
+    @Test void usesCatalogNamesAndGameStateWhenParticipantIdentifiersAgree() throws Exception {
+        var white = new User(original.white().id(), "First Alice");
+        var black = new User(original.black().id(), "First Bob");
+        new SqliteMatchCatalog(creationDatabasePath()).record(new RecordedMatch(
+                original.code(), original.game().id(), white, black, repository.createdAt(original.code())));
+
+        var response = query(original.code());
+        assertEquals(200, response.statusCode());
+        var match = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertEquals(white.name(), match.getAsJsonObject("white").get("name").getAsString());
+        assertEquals(black.name(), match.getAsJsonObject("black").get("name").getAsString());
+        assertEquals(original.game().moves().size(), match.get("moveCount").getAsInt());
+        assertEquals(original.game().turn().name(), match.get("turn").getAsString());
+        assertEquals(original, repository.findByCode(original.code()).orElseThrow());
+    }
+
+    @Test void aSeatStillMissingFromTheCatalogReturns503UntilRecorded() throws Exception {
+        var date = repository.createdAt(original.code());
+        var catalog = new SqliteMatchCatalog(creationDatabasePath());
+        catalog.record(new RecordedMatch(original.code(), original.game().id(), original.white(), null, date));
+
+        assertEquals(503, query(original.code()).statusCode());
+        assertNull(catalog.findByCode(original.code()).orElseThrow().black());
+        assertEquals(original, repository.findByCode(original.code()).orElseThrow());
+
+        recordMatch(original, date);
+        assertEquals(200, query(original.code()).statusCode());
+    }
+
     @Test void missingMatchesInvalidInputAndUnsupportedWritesNeverChangeExistingGames() throws Exception {
         assertEquals(404, query("MISSING").statusCode());
         assertEquals(400, query("A".repeat(31)).statusCode());
