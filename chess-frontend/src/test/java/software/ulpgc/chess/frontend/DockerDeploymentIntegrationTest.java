@@ -288,7 +288,12 @@ class DockerDeploymentIntegrationTest {
             assertEquals(firstWon ? challengerState : blackState, loadState(firstWon ? challenger : black));
 
             var played = recordMove(white, code, whiteToken, "e2", "e4");
-            var reentered = joinRoom(firstWon ? black : challenger, code, firstWon ? blackToken : challengerToken, "A new name");
+            var seatedPlayer = firstWon ? black : challenger;
+            String seatedToken = firstWon ? blackToken : challengerToken;
+            var cleared = readJsonResponse(sendJson(seatedPlayer, "/api/rooms/view", "DELETE", Map.of("token", seatedToken)), 200);
+            assertTrue(cleared.get("room").isJsonNull());
+            assertFalse(loadState(white).getAsJsonObject("presence").get("blackConnected").getAsBoolean());
+            var reentered = joinRoom(seatedPlayer, code, seatedToken, "A new name");
             assertEquals(played.get("room"), reentered.get("room"));
             assertEquals(404, send(white, "/internal/rooms/participants", "POST", "{}").statusCode());
             assertEquals(404, send(white, "/internal/matches/participants", "POST", "{}").statusCode());

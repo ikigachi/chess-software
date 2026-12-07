@@ -48,6 +48,10 @@ public final class RoomJsonCodec {
                 readOptionalString(fields, "token"));
     }
 
+    public String readRoomViewToken(String json) {
+        return readOptionalString(parseJsonObject(json), "token");
+    }
+
     public MoveRequest moveRequest(String json) {
         JsonObject fields = parseJsonObject(json);
         return new MoveRequest(readOptionalString(fields, "from"), readOptionalString(fields, "to"),

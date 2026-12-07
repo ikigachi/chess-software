@@ -37,17 +37,9 @@ public final class RoomApiHandler implements Handler {
     }
 
     void enterRoom(Context context, Object roomLock) throws IOException {
-        String contentType = context.header("Content-Type");
-        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            error(context, 415, "Expected application/json.", null);
-            return;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            error(context, 413, ApiMessages.REQUEST_TOO_LARGE, null);
-            return;
-        }
-        var fields = codec.parseRoomEntryRequest(new String(body, StandardCharsets.UTF_8));
+        String body = readJsonRequest(context);
+        if (body == null) return;
+        var fields = codec.parseRoomEntryRequest(body);
         BrowserSessions.Session session;
         String previousCode;
         RoomActionRequest request;
@@ -83,6 +75,34 @@ public final class RoomApiHandler implements Handler {
         session.user = player;
         session.code = room.code();
         snapshot(context, session, room, ApiMessages.success(request, room));
+    }
+
+    void stopViewingRoom(Context context) throws IOException {
+        String body = readJsonRequest(context);
+        if (body == null) return;
+        String token = codec.readRoomViewToken(body);
+        var session = sessions.findActiveSession(context).orElseThrow(SecurityException::new);
+        if (!session.token.equals(token)) {
+            error(context, 403, ApiMessages.INVALID_TOKEN, session);
+            return;
+        }
+        clearRoomView(session);
+        sessions.markSessionActive(session);
+        snapshot(context, session, null, ApiMessages.ROOM_VIEW_CLEARED);
+    }
+
+    private String readJsonRequest(Context context) throws IOException {
+        String contentType = context.header("Content-Type");
+        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
+            error(context, 415, "Expected application/json.", null);
+            return null;
+        }
+        byte[] body = context.bodyInputStream().readNBytes(8193);
+        if (body.length > 8192) {
+            error(context, 413, ApiMessages.REQUEST_TOO_LARGE, null);
+            return null;
+        }
+        return new String(body, StandardCharsets.UTF_8);
     }
 
     @Override public void handle(Context context) throws IOException {
@@ -128,10 +148,12 @@ public final class RoomApiHandler implements Handler {
                 yield move.execute(session.code, session.user, request.move());
             }
             case "refresh" -> current(session);
-            case "leave" -> { session.code = null; yield null; }
+            case "leave" -> { clearRoomView(session); yield null; }
             default -> throw new IllegalArgumentException("Unknown action.");
         };
     }
+
+    private void clearRoomView(BrowserSessions.Session session) { session.code = null; }
 
     private Room current(BrowserSessions.Session session) {
         return session.code == null ? null : get.execute(session.code);

@@ -9,6 +9,7 @@ public final class ApiMessages {
     public static final String INVALID_TOKEN = "Invalid form token";
     public static final String UNAVAILABLE = "The server cannot accept this request. Try again later.";
     public static final String FAILED = "The operation could not be completed.";
+    public static final String ROOM_VIEW_CLEARED = "You stopped viewing the room. Use the room code to reopen it.";
 
     private ApiMessages() {}
 
@@ -17,7 +18,7 @@ public final class ApiMessages {
             case "create" -> "Room created. Share code " + room.code() + " with your opponent.";
             case "join" -> "You are in room " + room.code() + ".";
             case "move" -> "Move recorded: " + request.move().from().coordinate() + " → " + request.move().to().coordinate() + ".";
-            case "leave" -> "You stopped viewing the room. Use the room code to reopen it.";
+            case "leave" -> ROOM_VIEW_CLEARED;
             default -> "Game refreshed.";
         };
     }

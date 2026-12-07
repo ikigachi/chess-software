@@ -493,6 +493,7 @@ async function performAction(actions, action, fields) {
 }
 
 function actionMessage(action, fields) {
+  if (action === 'refresh') return 'Game refreshed.';
   if (action === 'create') return `Room created. Share code ${snapshot.room.code} with your opponent.`;
   if (action === 'move') return `Move recorded: ${fields.from} → ${fields.to}.`;
   return snapshot.message;

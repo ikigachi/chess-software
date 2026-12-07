@@ -100,8 +100,16 @@ export class RoomApi {
   }
 
   async action(action, fields = {}) {
+    if (action === 'refresh') return this.state();
     if (!this.#token) await this.state();
     if (action === 'move' && !fields.code) throw new Error('Enter the room code.');
+    if (action === 'leave') {
+      return this.#requestRoomSnapshot('/api/rooms/view', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: this.#token })
+      });
+    }
     if (action === 'join') {
       return this.#requestRoomSnapshot('/api/rooms/participants', {
         method: 'POST',
@@ -120,10 +128,7 @@ export class RoomApi {
       });
       return this.state();
     }
-    return this.#requestRoomSnapshot('/api/action', {
-      method: 'POST',
-      body: new URLSearchParams({ ...fields, action, token: this.#token })
-    });
+    throw new Error('Unknown room action.');
   }
 
   async #requestRoomSnapshot(path, options) {

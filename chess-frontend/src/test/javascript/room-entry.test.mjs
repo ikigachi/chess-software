@@ -21,3 +21,22 @@ test('joining uses the room participant route and the current CSRF token', async
   assert.deepEqual(snapshot.room, joined.room);
   assert.deepEqual(snapshot.pieces, new Map([['e2', 'WhitePawn']]));
 });
+
+test('refresh reads the state and stopping the view clears only the session selection', async context => {
+  const active = { room: { code: 'ABC123' }, pieces: { e4: 'WhitePawn' }, token: 'csrf-token' };
+  const requests = [];
+  context.mock.method(globalThis, 'fetch', async (path, options) => {
+    requests.push({ path, options });
+    return Response.json(path === '/api/state' ? active : { ...active, room: null, pieces: {} });
+  });
+  const api = new RoomApi();
+
+  assert.deepEqual((await api.action('refresh')).room, active.room);
+  assert.equal((await api.action('leave', { code: 'OTHER' })).room, null);
+  assert.deepEqual(requests.map(({ path, options }) => [path, options.method ?? 'GET']), [
+    ['/api/state', 'GET'],
+    ['/api/rooms/view', 'DELETE']
+  ]);
+  assert.equal(requests[0].options.body, undefined);
+  assert.deepEqual(JSON.parse(requests[1].options.body), { token: 'csrf-token' });
+});

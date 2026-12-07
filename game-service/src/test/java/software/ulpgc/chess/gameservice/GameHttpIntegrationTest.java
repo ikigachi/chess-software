@@ -155,6 +155,15 @@ class GameHttpIntegrationTest {
         return data(get(client, "/api/state")).get("token").getAsString();
     }
 
+    private HttpResponse<String> stopViewingRoom(HttpClient client, String token) throws Exception {
+        JsonObject request = new JsonObject();
+        request.addProperty("token", token);
+        return client.send(HttpRequest.newBuilder(server.uri().resolve("/api/rooms/view"))
+                .header("Content-Type", "application/json")
+                .method("DELETE", HttpRequest.BodyPublishers.ofString(request.toString())).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
     private HttpResponse<String> move(HttpClient client, String token, String from, String to) throws Exception {
         return post(client, Map.of("token", token, "action", "move", "from", from, "to", to));
     }
@@ -879,7 +888,16 @@ class GameHttpIntegrationTest {
 
         assertPresence(data(get(black, "/api/state")), true, true);
         assertPresence(data(get(white, "/api/state")), true, true);
-        assertEquals(200, post(black, Map.of("token", blackToken, "action", "leave")).statusCode());
+        var unsupported = get(black, "/api/rooms/view");
+        assertEquals(405, unsupported.statusCode());
+        assertEquals("DELETE", unsupported.headers().firstValue("Allow").orElseThrow());
+        assertEquals(403, stopViewingRoom(black, whiteToken).statusCode());
+        assertEquals(played.get("room"), data(get(black, "/api/state")).get("room"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var cleared = stopViewingRoom(black, blackToken);
+            assertEquals(200, cleared.statusCode());
+            assertTrue(data(cleared).get("room").isJsonNull());
+        }
         assertPresence(data(get(white, "/api/state")), true, false);
         var returned = post(black, Map.of("token", blackToken, "action", "join", "name", "Bob", "code", code));
         assertEquals(200, returned.statusCode());

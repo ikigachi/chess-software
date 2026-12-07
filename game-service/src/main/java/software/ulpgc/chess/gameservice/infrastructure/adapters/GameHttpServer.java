@@ -12,6 +12,7 @@ import java.util.Objects;
 public final class GameHttpServer implements AutoCloseable {
     private static final String GAMES_PATH = "/games";
     private static final String ROOM_ENTRY_PATH = "/api/rooms/participants";
+    private static final String ROOM_VIEW_PATH = "/api/rooms/view";
     private static final String MATCH_HISTORY_PATH = "/api/matches";
     private static final String INTERNAL_ROOM_ENTRY_PATH = "/internal/rooms/participants";
     private final Javalin server;
@@ -56,6 +57,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.put("/games/{id}", games::move);
             config.routes.post(GAMES_PATH, context -> games.create(context, roomLock));
             config.routes.post(ROOM_ENTRY_PATH, context -> rooms.enterRoom(context, roomLock));
+            config.routes.delete(ROOM_VIEW_PATH, rooms::stopViewingRoom);
             if (history != null) config.routes.get(MATCH_HISTORY_PATH, context -> history.listCurrentPlayerMatches(context, roomLock));
             if (commands != null) {
                 config.routes.post("/internal/rooms", commands::create);
@@ -68,7 +70,7 @@ public final class GameHttpServer implements AutoCloseable {
                 if (context.path().startsWith("/games/") || context.path().equals("/api/profile")) allowed = "GET, PUT";
                 if (context.path().equals("/api/session")) allowed = "GET, POST, DELETE";
                 if (context.path().equals("/api/accounts")) allowed = "POST";
-                if (context.path().equals("/api/accounts/current")) allowed = "DELETE";
+                if (context.path().equals("/api/accounts/current") || context.path().equals(ROOM_VIEW_PATH)) allowed = "DELETE";
                 if (context.path().equals("/internal/rooms") || context.path().equals(INTERNAL_ROOM_ENTRY_PATH)
                         || context.path().equals(ROOM_ENTRY_PATH)) allowed = "POST";
                 context.header("Allow", allowed);
