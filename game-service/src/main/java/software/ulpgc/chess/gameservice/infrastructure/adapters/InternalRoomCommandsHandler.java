@@ -3,7 +3,7 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
-import software.ulpgc.chess.gameservice.application.ports.RoomByGameId;
+import software.ulpgc.chess.gameservice.application.ports.GameById;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.EnterRoomUseCase;
@@ -22,10 +22,10 @@ public final class InternalRoomCommandsHandler {
     private final RoomJsonCodec codec;
     private final EnterRoomUseCase enter;
     private final RoomCreationTime roomDates;
-    private final RoomByGameId games;
+    private final GameById games;
 
     public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec,
-                                       EnterRoomUseCase enter, RoomCreationTime roomDates, RoomByGameId games) {
+                                       EnterRoomUseCase enter, RoomCreationTime roomDates, GameById games) {
         if (coordinatorToken == null || !coordinatorToken.matches("[A-Za-z0-9_-]{32,128}"))
             throw new IllegalArgumentException("The coordinator token must contain 32-128 URL-safe characters.");
         authorization = ("Bearer " + coordinatorToken).getBytes(StandardCharsets.UTF_8);
@@ -70,12 +70,12 @@ public final class InternalRoomCommandsHandler {
         if (!authorizeCoordinator(context)) return;
         String gameId = context.pathParam("gameId");
         if (!isGameUuid(gameId)) throw new IllegalArgumentException("Use a lowercase UUID for gameId.");
-        var room = games.findByGameId(gameId);
-        if (room.isEmpty()) {
+        var game = games.findByGameId(gameId);
+        if (game.isEmpty()) {
             error(context, 404, "Game not found.");
             return;
         }
-        HttpResponses.json(context, 200, codec.internalGame(room.orElseThrow()));
+        HttpResponses.json(context, 200, codec.internalGame(game.orElseThrow()));
     }
 
     private boolean isGameUuid(String gameId) {

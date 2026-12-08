@@ -271,10 +271,11 @@ Room coordination and chess operations remain separate use cases. Within SQLite,
 `matches-service` is a separate Java application for querying a recorded encounter by room code. Its
 `GetMatchUseCase` reads the catalog through `MatchCatalogReader` and the current game through `GameReader`.
 `HttpGameReader` uses the catalog's game UUID to call `GET /internal/games/{gameId}` when the
-coordinator credential is configured. The response carries the game identifier, the assigned player
-identifiers and the ordered moves. The reader reconstructs the position with `Game.replay()`. For
-rooms without a catalog entry, historical non-UUID identifiers or direct runs without the credential,
-the reader uses `GET /games/{code}`. Both paths are read-only.
+coordinator credential is configured. Game-service reads the ordered moves of a registered game by UUID
+and looks up its assigned player identifiers. The internal response carries those values, which the
+reader reconstructs into the shared `GameWithSeats` model with `Game.replay()`. The catalog supplies the
+display names and creation time. The reader uses `GET /games/{code}` for rooms without a catalog entry,
+historical non-UUID identifiers or direct runs without the credential. Both paths are read-only.
 The internal route uses the `REGALIA_MATCHES_TOKEN` bearer credential. It returns `401` for invalid
 credentials, `400` for invalid UUIDs and `404` if the game UUID is absent.
 The current room-and-move transaction remains owned by game-service.

@@ -126,9 +126,9 @@ public final class RoomJsonCodec {
         return gson.toJson(gameSnapshot(room));
     }
 
-    public String internalGame(Room room) {
-        Game game = room.game();
-        return gson.toJson(new InternalGameView(game.id(), room.white().id(), room.black() == null ? null : room.black().id(),
+    public String internalGame(GameWithSeats storedGame) {
+        Game game = storedGame.game();
+        return gson.toJson(new InternalGameView(game.id(), storedGame.whiteId(), storedGame.blackId(),
                 game.moves().stream().map(this::moveView).toList()));
     }
 

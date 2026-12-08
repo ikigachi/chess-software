@@ -2,6 +2,7 @@ package software.ulpgc.chess.matchesservice.application.usecases;
 
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.RecordedMatch;
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.matchesservice.application.ports.GameReader;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalogReader;
 
@@ -32,7 +33,7 @@ public final class GetMatchUseCase {
         return Optional.of(combineWithCatalog(game, match));
     }
 
-    private MatchDetails combineWithCatalog(GameReader.GameWithSeats game, RecordedMatch match) {
+    private MatchDetails combineWithCatalog(GameWithSeats game, RecordedMatch match) {
         if (!game.game().id().equals(match.gameId()))
             throw new IllegalStateException("The game does not match the catalog entry.");
         String catalogBlackId = match.black() == null ? null : match.black().id();

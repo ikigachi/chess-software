@@ -2,7 +2,7 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
-import software.ulpgc.chess.gameservice.application.ports.RoomByGameId;
+import software.ulpgc.chess.gameservice.application.ports.GameById;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
@@ -17,10 +17,7 @@ import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 
-public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime, RoomByGameId, GameHistoryWriter {
-    private static final String ROOM_COLUMNS = "SELECT code, game_id, white_id, white_name, black_id, black_name FROM rooms";
-    private static final String ROOM_BY_CODE = ROOM_COLUMNS + " WHERE code = ?";
-    private static final String ROOM_BY_GAME_ID = ROOM_COLUMNS + " WHERE game_id = ?";
+public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime, GameById, GameHistoryWriter {
     private final SqliteDatabase database;
     private final SqliteGameHistory history;
 
@@ -44,42 +41,63 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
 
     @Override public Optional<Room> findByCode(String code) {
         if (code == null || code.isBlank()) throw new IllegalArgumentException("Room code cannot be empty");
-        return findRoom(ROOM_BY_CODE, code);
+        return read("Could not load the room.", connection -> readRoom(connection, code));
     }
 
-    @Override public Optional<Room> findByGameId(String gameId) {
+    @Override public Optional<GameWithSeats> findByGameId(String gameId) {
         if (gameId == null || gameId.isBlank()) throw new IllegalArgumentException("Game identifier cannot be empty");
-        return findRoom(ROOM_BY_GAME_ID, gameId);
+        return read("Could not load the game.", connection -> readGameWithSeats(connection, gameId));
     }
 
-    private Optional<Room> findRoom(String sql, String key) {
+    private <T> Optional<T> read(String failureMessage, StoredRead<T> operation) {
         try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                Optional<Room> room = readRoom(connection, sql, key);
+                Optional<T> result = operation.execute(connection);
                 connection.commit();
-                return room;
+                return result;
             } catch (SQLException | IllegalArgumentException exception) {
                 rollback(connection, exception);
                 throw exception;
             }
         } catch (SQLException | IllegalArgumentException exception) {
-            throw new IllegalStateException("Could not load the room.", exception);
+            throw new IllegalStateException(failureMessage, exception);
         }
     }
 
-    private Optional<Room> readRoom(Connection connection, String sql, String key) throws SQLException {
-        try (PreparedStatement query = connection.prepareStatement(sql)) {
-            query.setString(1, key);
+    private Optional<Room> readRoom(Connection connection, String code) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT game_id, white_id, white_name, black_id, black_name FROM rooms WHERE code = ?
+                """)) {
+            query.setString(1, code);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
-                String code = rows.getString("code");
                 String gameId = rows.getString("game_id");
                 User white = new User(rows.getString("white_id"), rows.getString("white_name"));
                 String blackId = rows.getString("black_id");
                 User black = blackId == null ? null : new User(blackId, rows.getString("black_name"));
-                if (rows.next()) throw new SQLException("More than one room matches the stored game identifier.");
                 return Optional.of(new Room(code, white, black, history.readGame(connection, code, gameId)));
+            }
+        }
+    }
+
+    private Optional<GameWithSeats> readGameWithSeats(Connection connection, String gameId) throws SQLException {
+        try (var query = connection.prepareStatement("""
+                SELECT rooms.white_id, rooms.black_id,
+                       CASE WHEN games.id IS NULL THEN rooms.code END AS legacy_room_code
+                FROM rooms LEFT JOIN games ON games.id = rooms.game_id
+                WHERE rooms.game_id = ?
+                """)) {
+            query.setString(1, gameId);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                String whiteId = rows.getString("white_id");
+                String blackId = rows.getString("black_id");
+                String legacyCode = rows.getString("legacy_room_code");
+                if (rows.next()) throw new SQLException("More than one room matches the stored game identifier.");
+                Game game = legacyCode == null ? history.readGameById(connection, gameId)
+                        : history.readGame(connection, legacyCode, gameId);
+                return Optional.of(new GameWithSeats(game, whiteId, blackId));
             }
         }
     }
@@ -107,7 +125,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         try (var connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                boolean current = readRoom(connection, ROOM_BY_CODE, expected.code()).filter(expected::equals).isPresent();
+                boolean current = readRoom(connection, expected.code()).filter(expected::equals).isPresent();
                 if (current) history.saveMoves(connection, expected.code(), updated);
                 connection.commit();
                 return current;
@@ -163,7 +181,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
 
     private Room readCreatedRoom(Connection connection, RoomCreation creation) throws SQLException {
         try {
-            Room stored = readRoom(connection, ROOM_BY_CODE, creation.room().code())
+            Room stored = readRoom(connection, creation.room().code())
                     .orElseThrow(() -> new SQLException("The created room is missing."));
             creation.validateStoredRoom(stored);
             return stored;
@@ -233,5 +251,10 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         } catch (SQLException rollbackFailure) {
             failure.addSuppressed(rollbackFailure);
         }
+    }
+
+    @FunctionalInterface
+    private interface StoredRead<T> {
+        Optional<T> execute(Connection connection) throws SQLException;
     }
 }

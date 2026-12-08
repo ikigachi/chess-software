@@ -93,6 +93,7 @@ class SqliteRoomRepositoryTest {
 
         var reopened = repository(database);
         assertEquals(continued, reopened.findByCode(first.code()).orElseThrow());
+        assertEquals(GameWithSeats.from(continued), reopened.findByGameId(first.game().id()).orElseThrow());
         assertEquals(second, reopened.findByCode(second.code()).orElseThrow());
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
              var query = connection.prepareStatement("SELECT created_at FROM rooms ORDER BY code");
@@ -122,7 +123,7 @@ class SqliteRoomRepositoryTest {
         repository.save(ready);
         Room played = new MoveUseCase(repository, repository).execute(ready, white, move("e2e4", null));
         var reopened = repository(database);
-        assertEquals(played, reopened.findByGameId(gameId).orElseThrow());
+        assertEquals(GameWithSeats.from(played), reopened.findByGameId(gameId).orElseThrow());
         assertEquals(played, reopened.findByCode(code).orElseThrow());
         assertEquals(played, new CreateRoomOnceUseCase(reopened).execute("creation-1", code, white, gameId));
 

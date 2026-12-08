@@ -21,7 +21,14 @@ final class SqliteGameHistory {
     }
 
     Game readGame(Connection connection, String roomCode, String gameId) throws SQLException {
-        HistoryKey history = historyKey(connection, roomCode, gameId);
+        return readStoredGame(connection, gameId, historyKey(connection, roomCode, gameId));
+    }
+
+    Game readGameById(Connection connection, String gameId) throws SQLException {
+        return readStoredGame(connection, gameId, new HistoryKey("game_moves", "game_id", gameId));
+    }
+
+    private Game readStoredGame(Connection connection, String gameId, HistoryKey history) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT ply, origin, destination, promotion FROM %s
                 WHERE %s = ? ORDER BY ply

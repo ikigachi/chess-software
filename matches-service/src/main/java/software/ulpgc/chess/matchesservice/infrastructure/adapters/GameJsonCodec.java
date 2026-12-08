@@ -6,7 +6,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
-import software.ulpgc.chess.matchesservice.application.ports.GameReader.GameWithSeats;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

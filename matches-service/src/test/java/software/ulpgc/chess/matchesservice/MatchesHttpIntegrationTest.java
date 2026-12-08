@@ -153,11 +153,14 @@ class MatchesHttpIntegrationTest {
         assertTrue(repository.findByCode("WAIT01").orElseThrow().game().moves().isEmpty());
     }
 
-    @Test void usesCatalogNamesAndGameStateWhenParticipantIdentifiersAgree() throws Exception {
+    @Test void readsGameStateByUuidWithoutRequiringDisplayNamesInGameService() throws Exception {
         var white = new User(original.white().id(), "First Alice");
         var black = new User(original.black().id(), "First Bob");
         new SqliteMatchCatalog(creationDatabasePath()).record(new RecordedMatch(
                 "CATALOG01", GAME_ID, white, black, repository.createdAt(original.code())));
+        try (var connection = database.openConnection(); var statement = connection.createStatement()) {
+            assertEquals(1, statement.executeUpdate("UPDATE rooms SET white_name = '', black_name = '' WHERE code = 'ABC123'"));
+        }
 
         assertTrue(repository.findByCode("CATALOG01").isEmpty());
         var response = query("CATALOG01");
@@ -169,7 +172,7 @@ class MatchesHttpIntegrationTest {
         assertEquals(black.name(), match.getAsJsonObject("black").get("name").getAsString());
         assertEquals(original.game().moves().size(), match.get("moveCount").getAsInt());
         assertEquals(original.game().turn().name(), match.get("turn").getAsString());
-        assertEquals(original, repository.findByCode(original.code()).orElseThrow());
+        assertEquals(GameWithSeats.from(original), repository.findByGameId(GAME_ID).orElseThrow());
     }
 
     @Test void thePrivateGameReadRequiresTheCoordinatorAndReturnsOnlySeatsAndMoves() throws Exception {
