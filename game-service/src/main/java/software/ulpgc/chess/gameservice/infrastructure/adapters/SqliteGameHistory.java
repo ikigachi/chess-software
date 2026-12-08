@@ -13,12 +13,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class SqliteGameHistory {
+    void registerGame(Connection connection, String gameId) throws SQLException {
+        try (var insert = connection.prepareStatement("INSERT INTO games (id) VALUES (?)")) {
+            insert.setString(1, gameId);
+            insert.executeUpdate();
+        }
+    }
+
     Game readGame(Connection connection, String roomCode, String gameId) throws SQLException {
+        HistoryKey history = historyKey(connection, roomCode, gameId);
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT ply, origin, destination, promotion FROM moves
-                WHERE room_code = ? ORDER BY ply
-                """)) {
-            query.setString(1, roomCode);
+                SELECT ply, origin, destination, promotion FROM %s
+                WHERE %s = ? ORDER BY ply
+                """.formatted(history.table(), history.column()))) {
+            query.setString(1, history.value());
             try (ResultSet rows = query.executeQuery()) {
                 return Game.replay(gameId, readMoves(rows));
             }
@@ -37,15 +45,19 @@ final class SqliteGameHistory {
         return moves;
     }
 
-    void saveMoves(Connection connection, String roomCode, List<Move> moves) throws SQLException {
-        try (PreparedStatement delete = connection.prepareStatement("DELETE FROM moves WHERE room_code = ?");
-             PreparedStatement insert = connection.prepareStatement(
-                     "INSERT INTO moves (room_code, ply, origin, destination, promotion) VALUES (?, ?, ?, ?, ?)")) {
-            delete.setString(1, roomCode);
+    void saveMoves(Connection connection, String roomCode, Game game) throws SQLException {
+        HistoryKey history = historyKey(connection, roomCode, game.id());
+        List<Move> moves = game.moves();
+        try (PreparedStatement delete = connection.prepareStatement("DELETE FROM %s WHERE %s = ?"
+                     .formatted(history.table(), history.column()));
+             PreparedStatement insert = connection.prepareStatement("""
+                     INSERT INTO %s (%s, ply, origin, destination, promotion) VALUES (?, ?, ?, ?, ?)
+                     """.formatted(history.table(), history.column()))) {
+            delete.setString(1, history.value());
             delete.executeUpdate();
             for (int index = 0; index < moves.size(); index++) {
                 Move move = moves.get(index);
-                insert.setString(1, roomCode);
+                insert.setString(1, history.value());
                 insert.setInt(2, index + 1);
                 insert.setString(3, move.from().coordinate());
                 insert.setString(4, move.to().coordinate());
@@ -55,4 +67,16 @@ final class SqliteGameHistory {
             insert.executeBatch();
         }
     }
+
+    private HistoryKey historyKey(Connection connection, String roomCode, String gameId) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT 1 FROM games WHERE id = ?")) {
+            query.setString(1, gameId);
+            try (var rows = query.executeQuery()) {
+                return rows.next() ? new HistoryKey("game_moves", "game_id", gameId)
+                        : new HistoryKey("moves", "room_code", roomCode);
+            }
+        }
+    }
+
+    private record HistoryKey(String table, String column, String value) {}
 }

@@ -13,6 +13,19 @@ CREATE TABLE IF NOT EXISTS rooms (
 
 CREATE INDEX IF NOT EXISTS rooms_by_game_id ON rooms(game_id);
 
+CREATE TABLE IF NOT EXISTS games (
+    id TEXT PRIMARY KEY NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS game_moves (
+    game_id TEXT NOT NULL REFERENCES games(id),
+    ply INTEGER NOT NULL CHECK (ply > 0),
+    origin TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    promotion TEXT,
+    PRIMARY KEY (game_id, ply)
+);
+
 CREATE TABLE IF NOT EXISTS moves (
     room_code TEXT NOT NULL REFERENCES rooms(code),
     ply INTEGER NOT NULL CHECK (ply > 0),

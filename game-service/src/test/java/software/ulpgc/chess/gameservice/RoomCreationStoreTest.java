@@ -59,6 +59,8 @@ class RoomCreationStoreTest {
         assertThrows(IllegalArgumentException.class, () -> create.execute("other-key", "ROOM04", white, "game-3"));
         assertTrue(rooms.findByCode("ROOM04").isEmpty());
         assertEquals("game-4", create.execute("other-key", "ROOM04", white, "game-4").game().id());
+        assertThrows(IllegalStateException.class, () -> rooms.save(new Room("ROOM04", white, null, Game.initial("game-3"))));
+        assertThrows(IllegalStateException.class, () -> rooms.save(new Room("ROOM05", white, null, Game.initial("game-3"))));
         assertEquals(distinctGame.room(), rooms.findByCode("ROOM03").orElseThrow());
         rooms.save(Room.create("ROOM01", black));
         assertThrows(IllegalStateException.class, () -> create.execute("operation-1", "ROOM01", white));

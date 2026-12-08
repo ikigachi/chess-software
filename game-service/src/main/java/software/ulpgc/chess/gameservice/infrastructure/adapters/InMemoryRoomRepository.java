@@ -27,6 +27,10 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
     public synchronized void save(Room room) {
         if (room == null)
             throw new IllegalArgumentException("Room cannot be null");
+        Room stored = rooms.get(room.code());
+        String gameId = room.game().id();
+        if (stored == null ? gameIdIsInUse(gameId) : !stored.game().id().equals(gameId))
+            throw new IllegalStateException("The room code or game identifier does not match the stored room.");
         rooms.put(room.code(), room);
     }
 
@@ -48,10 +52,14 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
             return stored;
         }
         Room room = creation.room();
-        if (rooms.containsKey(room.code()) || rooms.values().stream().anyMatch(saved -> saved.game().id().equals(room.game().id())))
+        if (rooms.containsKey(room.code()) || gameIdIsInUse(room.game().id()))
             throw new RoomCreationConflictException("The room code or game identifier is already in use.");
         rooms.put(room.code(), room);
         creations.put(creation.operationKey(), creation);
         return room;
+    }
+
+    private boolean gameIdIsInUse(String gameId) {
+        return rooms.values().stream().anyMatch(room -> room.game().id().equals(gameId));
     }
 }

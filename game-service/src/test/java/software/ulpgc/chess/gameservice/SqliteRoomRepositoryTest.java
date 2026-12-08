@@ -3,6 +3,7 @@ package software.ulpgc.chess.gameservice;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
@@ -102,6 +103,41 @@ class SqliteRoomRepositoryTest {
             }
             assertFalse(rows.next());
         }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT id FROM games")) {
+            assertFalse(rows.next());
+        }
+    }
+
+    @Test void aNewCoordinatedRoomStoresAndReloadsMovesByGameId() throws Exception {
+        Path database = directory.resolve("rooms.sqlite");
+        var repository = repository(database);
+        User white = new User("white", "Alice");
+        User black = new User("black", "Bob");
+        String code = "ROOM01";
+        String gameId = "72c62e3d-ba94-4f85-945e-eba1f0a04611";
+        Room initial = new CreateRoomOnceUseCase(repository).execute("creation-1", code, white, gameId);
+        Room ready = initial.join(black);
+        repository.save(ready);
+        Room played = new MoveUseCase(repository, repository).execute(ready, white, move("e2e4", null));
+        var reopened = repository(database);
+        assertEquals(played, reopened.findByGameId(gameId).orElseThrow());
+        assertEquals(played, reopened.findByCode(code).orElseThrow());
+        assertEquals(played, new CreateRoomOnceUseCase(reopened).execute("creation-1", code, white, gameId));
+
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            try (var rows = statement.executeQuery("SELECT game_id, ply FROM game_moves")) {
+                assertTrue(rows.next());
+                assertEquals(gameId, rows.getString("game_id"));
+                assertEquals(1, rows.getInt("ply"));
+                assertFalse(rows.next());
+            }
+            try (var rows = statement.executeQuery("SELECT room_code FROM moves")) {
+                assertFalse(rows.next());
+            }
+        }
     }
 
     @Test void aFailedGameHistoryWritePreservesThePreviouslySavedPosition() throws Exception {
@@ -114,7 +150,7 @@ class SqliteRoomRepositoryTest {
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
              var statement = connection.createStatement()) {
             statement.executeUpdate("""
-                    CREATE TRIGGER reject_third_move BEFORE INSERT ON moves WHEN NEW.ply = 3
+                    CREATE TRIGGER reject_third_move BEFORE INSERT ON game_moves WHEN NEW.ply = 3
                     BEGIN SELECT RAISE(ABORT, 'Test write failure'); END
                     """);
         }
@@ -134,7 +170,7 @@ class SqliteRoomRepositoryTest {
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
              var statement = connection.createStatement()) {
             statement.executeUpdate("""
-                    CREATE TRIGGER reject_second_move BEFORE INSERT ON moves WHEN NEW.ply = 2
+                    CREATE TRIGGER reject_second_move BEFORE INSERT ON game_moves WHEN NEW.ply = 2
                     BEGIN SELECT RAISE(ABORT, 'Test write failure'); END
                     """);
         }
@@ -155,8 +191,8 @@ class SqliteRoomRepositoryTest {
                     .move(white, move("e2e4", null)).move(black, move("e7e5", null));
             repository.save(room);
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + path);
-                 var statement = connection.prepareStatement("UPDATE moves SET ply = 3 WHERE room_code = ? AND ply = ?")) {
-                statement.setString(1, room.code());
+                 var statement = connection.prepareStatement("UPDATE game_moves SET ply = 3 WHERE game_id = ? AND ply = ?")) {
+                statement.setString(1, room.game().id());
                 statement.setInt(2, ply);
                 assertEquals(1, statement.executeUpdate());
             }
@@ -166,9 +202,9 @@ class SqliteRoomRepositoryTest {
             assertInstanceOf(SQLException.class, failure.getCause());
 
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + path);
-                 var statement = connection.prepareStatement("UPDATE moves SET ply = ? WHERE room_code = ? AND ply = 3")) {
+                 var statement = connection.prepareStatement("UPDATE game_moves SET ply = ? WHERE game_id = ? AND ply = 3")) {
                 statement.setInt(1, ply);
-                statement.setString(2, room.code());
+                statement.setString(2, room.game().id());
                 assertEquals(1, statement.executeUpdate());
             }
             assertEquals(room, repository.findByCode(room.code()).orElseThrow());

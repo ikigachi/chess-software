@@ -108,7 +108,7 @@ class MatchesHttpIntegrationTest {
     @Test void queriesRecordedParticipantsAndCurrentGameWithoutCreatingSessionsOrWritingStorage() throws Exception {
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
             statement.executeUpdate("UPDATE rooms SET created_at = '2025-03-04 05:06:07' WHERE code = 'ABC123'");
-            for (String table : new String[] {"rooms", "moves"})
+            for (String table : new String[] {"rooms", "moves", "games", "game_moves"})
                 for (String operation : new String[] {"INSERT", "UPDATE", "DELETE"})
                     statement.executeUpdate("CREATE TRIGGER reject_" + table + "_" + operation + " BEFORE " + operation
                             + " ON " + table + " BEGIN SELECT RAISE(ABORT, 'Queries must not write'); END");

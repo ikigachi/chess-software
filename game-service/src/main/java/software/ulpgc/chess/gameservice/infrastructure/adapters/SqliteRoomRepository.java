@@ -89,8 +89,9 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                saveRoom(connection, room);
-                history.saveMoves(connection, room.code(), room.game().moves());
+                if (insertInitialRoom(connection, room)) history.registerGame(connection, room.game().id());
+                else updateRoomParticipants(connection, room);
+                history.saveMoves(connection, room.code(), room.game());
                 connection.commit();
             } catch (SQLException exception) {
                 rollback(connection, exception);
@@ -107,7 +108,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             connection.setAutoCommit(false);
             try {
                 boolean current = readRoom(connection, ROOM_BY_CODE, expected.code()).filter(expected::equals).isPresent();
-                if (current) history.saveMoves(connection, expected.code(), updated.moves());
+                if (current) history.saveMoves(connection, expected.code(), updated);
                 connection.commit();
                 return current;
             } catch (SQLException | IllegalArgumentException exception) {
@@ -133,6 +134,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
                     result = readCreatedRoom(connection, creation);
                 } else {
                     if (!inserted) throw new RoomCreationConflictException("The room code or game identifier is already in use.");
+                    history.registerGame(connection, creation.room().game().id());
                     saveCreation(connection, creation);
                     result = creation.room();
                 }
@@ -198,26 +200,31 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         }
     }
 
-    private void saveRoom(Connection connection, Room room) throws SQLException {
+    private void updateRoomParticipants(Connection connection, Room room) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                INSERT INTO rooms (code, game_id, white_id, white_name, black_id, black_name) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(code) DO UPDATE SET game_id = excluded.game_id,
-                    white_id = excluded.white_id, white_name = excluded.white_name,
-                    black_id = excluded.black_id, black_name = excluded.black_name
+                UPDATE rooms SET white_id = ?, white_name = ?, black_id = ?, black_name = ?
+                WHERE code = ? AND game_id = ?
                 """)) {
-            bindRoom(statement, room);
-            statement.executeUpdate();
+            bindParticipants(statement, room, 1);
+            statement.setString(5, room.code());
+            statement.setString(6, room.game().id());
+            if (statement.executeUpdate() != 1)
+                throw new SQLException("The room code or game identifier does not match the stored room.");
         }
     }
 
     private void bindRoom(PreparedStatement statement, Room room) throws SQLException {
-        User black = room.black();
         statement.setString(1, room.code());
         statement.setString(2, room.game().id());
-        statement.setString(3, room.white().id());
-        statement.setString(4, room.white().name());
-        statement.setString(5, black == null ? null : black.id());
-        statement.setString(6, black == null ? null : black.name());
+        bindParticipants(statement, room, 3);
+    }
+
+    private void bindParticipants(PreparedStatement statement, Room room, int firstParameter) throws SQLException {
+        User black = room.black();
+        statement.setString(firstParameter, room.white().id());
+        statement.setString(firstParameter + 1, room.white().name());
+        statement.setString(firstParameter + 2, black == null ? null : black.id());
+        statement.setString(firstParameter + 3, black == null ? null : black.name());
     }
 
     private void rollback(Connection connection, Exception failure) {
