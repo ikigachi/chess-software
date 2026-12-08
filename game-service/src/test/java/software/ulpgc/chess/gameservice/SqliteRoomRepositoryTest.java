@@ -3,6 +3,7 @@ package software.ulpgc.chess.gameservice;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
 
@@ -71,6 +72,12 @@ class SqliteRoomRepositoryTest {
                 moves.setString(3, index == 1 ? "e4" : "d4");
                 moves.executeUpdate();
             }
+            try (var statement = connection.createStatement()) {
+                statement.executeUpdate("""
+                        CREATE TRIGGER reject_room_updates BEFORE UPDATE ON rooms
+                        BEGIN SELECT RAISE(ABORT, 'Moves must preserve room metadata'); END
+                        """);
+            }
         }
 
         Room first = repository.findByCode("ROOM01").orElseThrow();
@@ -79,8 +86,9 @@ class SqliteRoomRepositoryTest {
         assertEquals("stored-game-2", second.game().id());
         assertEquals(List.of(move("e2e4", null)), first.game().moves());
         assertEquals(List.of(move("d2d4", null)), second.game().moves());
-        Room continued = first.move(first.black(), move("e7e5", null));
-        repository.save(continued);
+        var play = new MoveUseCase(repository, repository);
+        Room continued = play.execute(first, first.black(), move("e7e5", null));
+        assertThrows(MoveUseCase.PositionChanged.class, () -> play.execute(first, first.black(), move("d7d5", null)));
 
         var reopened = repository(database);
         assertEquals(continued, reopened.findByCode(first.code()).orElseThrow());
@@ -94,6 +102,26 @@ class SqliteRoomRepositoryTest {
             }
             assertFalse(rows.next());
         }
+    }
+
+    @Test void aFailedGameHistoryWritePreservesThePreviouslySavedPosition() throws Exception {
+        Path database = directory.resolve("rooms.sqlite");
+        var repository = repository(database);
+        User white = new User("white", "Alice");
+        User black = new User("black", "Bob");
+        Room saved = Room.create("GAME01", white).join(black).move(white, move("e2e4", null));
+        repository.save(saved);
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TRIGGER reject_third_move BEFORE INSERT ON moves WHEN NEW.ply = 3
+                    BEGIN SELECT RAISE(ABORT, 'Test write failure'); END
+                    """);
+        }
+        Game advanced = saved.move(black, move("e7e5", null)).move(white, move("g1f3", null)).game();
+
+        assertThrows(IllegalStateException.class, () -> repository.saveGameIfCurrent(saved, advanced));
+        assertEquals(saved, repository(database).findByCode(saved.code()).orElseThrow());
     }
 
     @Test void aFailedSavePreservesBothPlayersAndTheExistingHistory() throws Exception {

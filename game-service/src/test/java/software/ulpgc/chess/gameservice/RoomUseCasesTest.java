@@ -2,10 +2,12 @@ package software.ulpgc.chess.gameservice;
 
 import org.junit.jupiter.api.Test;
 import software.ulpgc.chess.application.domain.model.Color;
+import software.ulpgc.chess.application.domain.model.Game;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
+import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.GetRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.JoinRoomUseCase;
@@ -33,11 +35,11 @@ class RoomUseCasesTest {
         assertEquals(second, repository.findByCode(second.code()).orElseThrow());
     }
 
-    private final RoomRepository repository = new InMemoryRoomRepository();
+    private final InMemoryRoomRepository repository = new InMemoryRoomRepository();
     private final CreateRoomUseCase create = new CreateRoomUseCase(repository);
     private final GetRoomUseCase get = new GetRoomUseCase(repository);
     private final JoinRoomUseCase join = new JoinRoomUseCase(repository);
-    private final MoveUseCase move = new MoveUseCase(repository);
+    private final MoveUseCase move = new MoveUseCase(repository, repository);
     private final User white = new User("white", "Ana");
     private final User black = new User("black", "Luis");
     private final Move first = new Move(at("e2"), at("e4"));
@@ -51,7 +53,7 @@ class RoomUseCasesTest {
         Room afterWhite = move.execute("room-1", white, first);
         Room afterBlack = move.execute("room-1", black, second);
 
-        assertSame(afterBlack, get.execute("room-1"));
+        assertEquals(afterBlack, get.execute("room-1"));
         assertEquals(List.of(first, second), afterBlack.game().moves());
         assertEquals(Color.White, afterBlack.game().turn());
         assertNull(waiting.black());
@@ -108,7 +110,7 @@ class RoomUseCasesTest {
         assertSame(ready, get.execute("room-1"));
         Room afterWhite = move.execute("room-1", white, first);
         assertThrows(IllegalArgumentException.class, () -> move.execute("room-1", white, first));
-        assertSame(afterWhite, get.execute("room-1"));
+        assertEquals(afterWhite, get.execute("room-1"));
         assertEquals(List.of(first), get.execute("room-1").game().moves());
     }
 
@@ -152,13 +154,15 @@ class RoomUseCasesTest {
         SingleRoomRepository replacement = new SingleRoomRepository();
         new CreateRoomUseCase(replacement).execute("room-1", white);
         new JoinRoomUseCase(replacement).execute("room-1", black);
-        new MoveUseCase(replacement).execute("room-1", white, first);
+        new MoveUseCase(replacement, replacement).execute("room-1", white, first);
         Room stored = new GetRoomUseCase(replacement).execute("room-1");
         assertEquals(List.of(first), stored.game().moves());
-        assertEquals(3, replacement.saves);
+        assertEquals(2, replacement.saves);
+        assertEquals(1, replacement.gameSaves);
         assertThrows(IllegalArgumentException.class,
-                () -> new MoveUseCase(replacement).execute("room-1", white, first));
-        assertEquals(3, replacement.saves);
+                () -> new MoveUseCase(replacement, replacement).execute("room-1", white, first));
+        assertEquals(2, replacement.saves);
+        assertEquals(1, replacement.gameSaves);
     }
 
     @Test
@@ -172,14 +176,15 @@ class RoomUseCasesTest {
         Room ready = enter.execute("room-1", black);
         assertEquals(black, ready.black());
         assertEquals(2, replacement.saves);
-        Room moved = new MoveUseCase(replacement).execute("room-1", white, first);
-        assertSame(moved, enter.execute("room-1", white));
-        assertSame(moved, enter.execute("room-1", new User(black.id(), "Alias")));
+        Room moved = new MoveUseCase(replacement, replacement).execute("room-1", white, first);
+        assertEquals(moved, enter.execute("room-1", white));
+        assertEquals(moved, enter.execute("room-1", new User(black.id(), "Alias")));
         assertEquals(List.of(first), moved.game().moves());
         assertThrows(IllegalArgumentException.class,
                 () -> enter.execute("room-1", new User("third", "Eva")));
-        assertSame(moved, lookup.execute("room-1"));
-        assertEquals(3, replacement.saves);
+        assertEquals(moved, lookup.execute("room-1"));
+        assertEquals(2, replacement.saves);
+        assertEquals(1, replacement.gameSaves);
     }
 
     @Test
@@ -191,9 +196,10 @@ class RoomUseCasesTest {
         assertEquals(0, replacement.saves);
     }
 
-    private static class SingleRoomRepository implements RoomRepository {
+    private static class SingleRoomRepository implements RoomRepository, GameHistoryWriter {
         private Room room;
         private int saves;
+        private int gameSaves;
 
         @Override
         public Optional<Room> findByCode(String code) {
@@ -207,6 +213,13 @@ class RoomUseCasesTest {
             if (room == null) throw new IllegalArgumentException("Room cannot be null");
             this.room = room;
             saves++;
+        }
+
+        @Override public boolean saveGameIfCurrent(Room expected, Game updated) {
+            if (!expected.equals(room)) return false;
+            room = new Room(room.code(), room.white(), room.black(), updated);
+            gameSaves++;
+            return true;
         }
     }
 }

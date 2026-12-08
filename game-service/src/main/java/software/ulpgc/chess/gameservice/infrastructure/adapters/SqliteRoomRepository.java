@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.ports.RoomByGameId;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
@@ -16,7 +17,7 @@ import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 
-public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime, RoomByGameId {
+public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime, RoomByGameId, GameHistoryWriter {
     private static final String ROOM_COLUMNS = "SELECT code, game_id, white_id, white_name, black_id, black_name FROM rooms";
     private static final String ROOM_BY_CODE = ROOM_COLUMNS + " WHERE code = ?";
     private static final String ROOM_BY_GAME_ID = ROOM_COLUMNS + " WHERE game_id = ?";
@@ -97,6 +98,24 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not save the room.", exception);
+        }
+    }
+
+    @Override public boolean saveGameIfCurrent(Room expected, Game updated) {
+        if (!expected.game().id().equals(updated.id())) throw new IllegalArgumentException("The game identifier cannot change.");
+        try (var connection = database.openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                boolean current = readRoom(connection, ROOM_BY_CODE, expected.code()).filter(expected::equals).isPresent();
+                if (current) history.saveMoves(connection, expected.code(), updated.moves());
+                connection.commit();
+                return current;
+            } catch (SQLException | IllegalArgumentException exception) {
+                rollback(connection, exception);
+                throw exception;
+            }
+        } catch (SQLException | IllegalArgumentException exception) {
+            throw new IllegalStateException("Could not save the game history.", exception);
         }
     }
 

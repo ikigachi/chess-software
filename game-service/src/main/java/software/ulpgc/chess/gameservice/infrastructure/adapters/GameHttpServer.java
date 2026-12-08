@@ -4,6 +4,7 @@ import io.javalin.Javalin;
 import io.javalin.http.MethodNotAllowedResponse;
 import io.javalin.http.HandlerType;
 import io.javalin.http.NotFoundResponse;
+import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
 
 import java.net.URI;
@@ -87,6 +88,8 @@ public final class GameHttpServer implements AutoCloseable {
                 games.error(context, 400, message);
             });
             config.routes.exception(AccountConflictException.class, (exception, context) ->
+                    games.error(context, 409, exception.getMessage()));
+            config.routes.exception(MoveUseCase.PositionChanged.class, (exception, context) ->
                     games.error(context, 409, exception.getMessage()));
             config.routes.exception(BrowserAccountApiHandler.InvalidBrowserTokenException.class, (exception, context) ->
                     games.error(context, 403, ApiMessages.INVALID_TOKEN));

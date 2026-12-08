@@ -17,7 +17,7 @@ public class Main {
         EnterRoomUseCase enter = new EnterRoomUseCase(get, new JoinRoomUseCase(repository));
         RoomJsonCodec codec = new RoomJsonCodec();
         CreateRoomUseCase create = new CreateRoomUseCase(repository);
-        MoveUseCase move = new MoveUseCase(repository);
+        MoveUseCase move = new MoveUseCase(repository, repository);
         String coordinatorToken = System.getenv("REGALIA_MATCHES_TOKEN");
         String gatewayToken = System.getenv("REGALIA_GAME_GATEWAY_TOKEN");
         String matchesOrigin = System.getenv("REGALIA_MATCHES_ORIGIN");
@@ -45,7 +45,7 @@ public class Main {
             var history = matches == null ? null : new MatchHistoryApiHandler(matches, sessions, codec);
             String stockfishPath = System.getenv("REGALIA_STOCKFISH_PATH");
             var duels = stockfishPath == null || stockfishPath.isBlank() ? null
-                    : new StockfishDuelUseCases(repository, new StockfishEngine(Path.of(stockfishPath)));
+                    : new StockfishDuelUseCases(repository, repository, new StockfishEngine(Path.of(stockfishPath)));
             GameHttpServer server = new GameHttpServer(port, api,
                     new GameApiHandler(create, createOnce, get, move, sessions, codec, matches, duels), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), internalCreation, history);

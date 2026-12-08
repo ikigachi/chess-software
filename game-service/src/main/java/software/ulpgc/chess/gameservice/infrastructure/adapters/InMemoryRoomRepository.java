@@ -1,6 +1,8 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
+import software.ulpgc.chess.application.domain.model.Game;
 import software.ulpgc.chess.application.domain.model.Room;
+import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreation;
@@ -10,7 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
-public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore {
+public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore, GameHistoryWriter {
     private final Map<String, Room> rooms = new HashMap<>();
     private final Map<String, RoomCreation> creations = new HashMap<>();
 
@@ -26,6 +28,13 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
         if (room == null)
             throw new IllegalArgumentException("Room cannot be null");
         rooms.put(room.code(), room);
+    }
+
+    @Override public synchronized boolean saveGameIfCurrent(Room expected, Game updated) {
+        if (!expected.game().id().equals(updated.id())) throw new IllegalArgumentException("The game identifier cannot change.");
+        if (!expected.equals(rooms.get(expected.code()))) return false;
+        rooms.put(expected.code(), new Room(expected.code(), expected.white(), expected.black(), updated));
+        return true;
     }
 
     @Override public synchronized Room createOnce(RoomCreation creation) {
