@@ -1,5 +1,6 @@
 package software.ulpgc.chess.gameservice.application.usecases;
 
+import software.ulpgc.chess.application.domain.model.Game;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreation;
@@ -15,6 +16,10 @@ public final class CreateRoomOnceUseCase {
     }
 
     public Room execute(String operationKey, String code, User creator) {
-        return creations.createOnce(new RoomCreation(operationKey, Room.create(code, creator)));
+        return execute(operationKey, code, creator, code);
+    }
+
+    public Room execute(String operationKey, String code, User creator, String gameId) {
+        return creations.createOnce(new RoomCreation(operationKey, new Room(code, creator, null, Game.initial(gameId))));
     }
 }

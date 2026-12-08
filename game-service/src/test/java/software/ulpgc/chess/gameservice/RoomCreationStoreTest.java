@@ -56,6 +56,9 @@ class RoomCreationStoreTest {
         assertEquals(distinctGame.room(), creations.createOnce(distinctGame));
         assertThrows(IllegalArgumentException.class, () -> creations.createOnce(
                 new RoomCreation("game-key", new Room("ROOM03", white, null, Game.initial("another-game")))));
+        assertThrows(IllegalArgumentException.class, () -> create.execute("other-key", "ROOM04", white, "game-3"));
+        assertTrue(rooms.findByCode("ROOM04").isEmpty());
+        assertEquals("game-4", create.execute("other-key", "ROOM04", white, "game-4").game().id());
         assertEquals(distinctGame.room(), rooms.findByCode("ROOM03").orElseThrow());
         rooms.save(Room.create("ROOM01", black));
         assertThrows(IllegalStateException.class, () -> create.execute("operation-1", "ROOM01", white));
@@ -84,12 +87,15 @@ class RoomCreationStoreTest {
         database.initialize();
         var create = new CreateRoomOnceUseCase(repository);
         Room created = create.execute("persistent-key", "ROOM01", white);
+        Room separateGame = create.execute("explicit-key", "ROOM02", white, "game-2");
         Room played = created.join(black).move(white, new Move(Square.at("e2"), Square.at("e4")));
         repository.save(played);
 
         var reopened = new SqliteRoomRepository(database());
 
-        assertEquals(played, new CreateRoomOnceUseCase(reopened).execute("persistent-key", "ROOM01", white));
+        var retry = new CreateRoomOnceUseCase(reopened);
+        assertEquals(played, retry.execute("persistent-key", "ROOM01", white));
+        assertEquals(separateGame, retry.execute("explicit-key", "ROOM02", white, "game-2"));
         assertEquals(legacy, reopened.findByCode("LEGACY").orElseThrow());
         assertThrows(IllegalArgumentException.class, () ->
                 new CreateRoomOnceUseCase(reopened).execute("another-key", "LEGACY", white));

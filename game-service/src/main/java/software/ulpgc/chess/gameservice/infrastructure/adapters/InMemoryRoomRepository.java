@@ -38,10 +38,11 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
             creation.validateStoredRoom(stored);
             return stored;
         }
-        if (rooms.containsKey(creation.room().code()))
-            throw new RoomCreationConflictException("Room already exists: " + creation.room().code());
-        rooms.put(creation.room().code(), creation.room());
+        Room room = creation.room();
+        if (rooms.containsKey(room.code()) || rooms.values().stream().anyMatch(saved -> saved.game().id().equals(room.game().id())))
+            throw new RoomCreationConflictException("The room code or game identifier is already in use.");
+        rooms.put(room.code(), room);
         creations.put(creation.operationKey(), creation);
-        return creation.room();
+        return room;
     }
 }

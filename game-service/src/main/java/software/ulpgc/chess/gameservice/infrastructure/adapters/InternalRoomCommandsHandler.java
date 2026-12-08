@@ -38,9 +38,12 @@ public final class InternalRoomCommandsHandler {
         if (request == null) return;
         if (request.code() == null || !request.code().matches("[A-Z0-9_-]{1,30}"))
             throw new IllegalArgumentException("Use a canonical room code of 1-30 uppercase letters, digits, hyphens or underscores.");
+        String gameId = request.gameId();
+        if (gameId != null && !gameId.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+            throw new IllegalArgumentException("Use a lowercase UUID for gameId.");
         User creator = new User(request.playerId(), request.name());
         try {
-            var room = create.execute(request.operationKey(), request.code(), creator);
+            var room = create.execute(request.operationKey(), request.code(), creator, gameId == null ? request.code() : gameId);
             context.header("Location", "/games/" + room.code());
             HttpResponses.json(context, 201, codec.createdRoom(room, roomDates.createdAt(room.code())));
         } catch (RoomCreationConflictException exception) {

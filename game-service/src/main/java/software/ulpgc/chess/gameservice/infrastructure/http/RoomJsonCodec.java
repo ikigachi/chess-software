@@ -38,8 +38,11 @@ public final class RoomJsonCodec {
 
     public InternalRoomCommand parseInternalRoomCommand(String json) {
         JsonObject fields = parseJsonObject(json);
+        String gameId = readOptionalString(fields, "gameId");
+        if (fields.has("gameId") && gameId == null)
+            throw new IllegalArgumentException("Expected a string for gameId.");
         return new InternalRoomCommand(readOptionalString(fields, "operationKey"), readOptionalString(fields, "code"),
-                readOptionalString(fields, "playerId"), readOptionalString(fields, "name"));
+                readOptionalString(fields, "playerId"), readOptionalString(fields, "name"), gameId);
     }
 
     public RoomEntryRequest parseRoomEntryRequest(String json) {
@@ -89,7 +92,7 @@ public final class RoomJsonCodec {
     }
 
     public record CreateRequest(String name, String token, String operationKey, String code) {}
-    public record InternalRoomCommand(String operationKey, String code, String playerId, String name) {}
+    public record InternalRoomCommand(String operationKey, String code, String playerId, String name, String gameId) {}
     public record RoomEntryRequest(String code, String name, String token) {}
     public record MoveRequest(String from, String to, String promotion, String token) {
         public Move toMove() {

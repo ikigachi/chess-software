@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     CHECK ((black_id IS NULL) = (black_name IS NULL))
 );
 
+CREATE INDEX IF NOT EXISTS rooms_by_game_id ON rooms(game_id);
+
 CREATE TABLE IF NOT EXISTS moves (
     room_code TEXT NOT NULL REFERENCES rooms(code),
     ply INTEGER NOT NULL CHECK (ply > 0),

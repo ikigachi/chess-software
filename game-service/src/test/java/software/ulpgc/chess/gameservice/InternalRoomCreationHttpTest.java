@@ -99,6 +99,30 @@ class InternalRoomCreationHttpTest {
         assertFalse(retry.body().contains(TOKEN));
     }
 
+    @Test void acceptsASeparateGameIdAndRejectsReplacingOrReusingIt() throws Exception {
+        JsonObject body = JsonParser.parseString(REQUEST).getAsJsonObject();
+        body.addProperty("gameId", "ROOM01");
+        assertEquals(400, post(body.toString(), "Bearer " + TOKEN, "application/json").statusCode());
+        assertTrue(repository.findByCode("ROOM01").isEmpty());
+
+        String gameId = "6cd7166e-7627-4e98-9ba9-cc180acfddcd";
+        body.addProperty("gameId", gameId);
+        var first = post(body.toString(), "Bearer " + TOKEN, "application/json");
+        assertEquals(201, first.statusCode());
+        assertEquals("/games/ROOM01", first.headers().firstValue("Location").orElseThrow());
+        assertEquals(gameId, JsonParser.parseString(first.body()).getAsJsonObject().get("id").getAsString());
+        assertEquals(first.body(), post(body.toString(), "Bearer " + TOKEN, "application/json").body());
+
+        body.addProperty("gameId", "edcd716e-7627-4e98-9ba9-cc180acfddcd");
+        assertEquals(409, post(body.toString(), "Bearer " + TOKEN, "application/json").statusCode());
+        body.addProperty("gameId", gameId);
+        body.addProperty("code", "ROOM02");
+        body.addProperty("operationKey", "operation-2");
+        assertEquals(409, post(body.toString(), "Bearer " + TOKEN, "application/json").statusCode());
+        assertEquals(gameId, repository.findByCode("ROOM01").orElseThrow().game().id());
+        assertTrue(repository.findByCode("ROOM02").isEmpty());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"code", "playerId", "name", "operationKey"})
     void conflictingRequestsCannotReplaceTheRoomOrItsCreator(String field) throws Exception {
