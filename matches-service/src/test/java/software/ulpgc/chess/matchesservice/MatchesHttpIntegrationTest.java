@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class MatchesHttpIntegrationTest {
     private static final String COORDINATOR_TOKEN = "test-matches-creation-key-0123456789";
     private static final String GATEWAY_TOKEN = "test-game-gateway-key-0123456789abc";
+    private static final String GAME_ID = "c35919e3-7efa-4bb5-b175-248708034bdc";
     private static final String CREATION_REQUEST = """
             {"operationKey":"gateway-creation-1","code":"NEW003","playerId":"verified-player","name":"Recorded Guest"}
             """;
@@ -62,7 +63,7 @@ class MatchesHttpIntegrationTest {
         repository = new SqliteRoomRepository(database);
         var white = new User("alice", "Recorded Alice");
         var black = new User("bob", "Recorded Bob");
-        original = new Room("ABC123", white, black, Game.initial("separate-game-id"))
+        original = new Room("ABC123", white, black, Game.initial(GAME_ID))
                 .move(white, new Move(Square.at("e2"), Square.at("e4")))
                 .move(black, new Move(Square.at("e7"), Square.at("e5")));
         repository.save(original);
@@ -85,9 +86,9 @@ class MatchesHttpIntegrationTest {
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
                 credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);
         source = new GameHttpServer(0, rooms, handler, profiles, new BrowserAccountApiHandler(access, sessions),
-                new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter, repository));
+                new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter, repository, repository));
         source.start();
-        games = new HttpGameReader(source.uri());
+        games = new HttpGameReader(source.uri(), COORDINATOR_TOKEN);
         matches = new MatchesHttpServer(0, matchQueries());
         matches.start();
     }
@@ -125,7 +126,7 @@ class MatchesHttpIntegrationTest {
         assertEquals(200, response.statusCode());
         var match = JsonParser.parseString(response.body()).getAsJsonObject();
         assertEquals("ABC123", match.get("code").getAsString());
-        assertEquals("separate-game-id", match.get("gameId").getAsString());
+        assertEquals(GAME_ID, match.get("gameId").getAsString());
         assertEquals("2025-03-04T05:06:07Z", match.get("createdAt").getAsString());
         assertEquals("Recorded Alice", match.getAsJsonObject("white").get("name").getAsString());
         assertEquals("Recorded Bob", match.getAsJsonObject("black").get("name").getAsString());
@@ -156,15 +157,38 @@ class MatchesHttpIntegrationTest {
         var white = new User(original.white().id(), "First Alice");
         var black = new User(original.black().id(), "First Bob");
         new SqliteMatchCatalog(creationDatabasePath()).record(new RecordedMatch(
-                original.code(), original.game().id(), white, black, repository.createdAt(original.code())));
+                "CATALOG01", GAME_ID, white, black, repository.createdAt(original.code())));
 
-        var response = query(original.code());
+        assertTrue(repository.findByCode("CATALOG01").isEmpty());
+        var response = query("CATALOG01");
         assertEquals(200, response.statusCode());
         var match = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertEquals("CATALOG01", match.get("code").getAsString());
+        assertEquals(GAME_ID, match.get("gameId").getAsString());
         assertEquals(white.name(), match.getAsJsonObject("white").get("name").getAsString());
         assertEquals(black.name(), match.getAsJsonObject("black").get("name").getAsString());
         assertEquals(original.game().moves().size(), match.get("moveCount").getAsInt());
         assertEquals(original.game().turn().name(), match.get("turn").getAsString());
+        assertEquals(original, repository.findByCode(original.code()).orElseThrow());
+    }
+
+    @Test void thePrivateGameReadRequiresTheCoordinatorAndReturnsOnlySeatsAndMoves() throws Exception {
+        String path = "/internal/games/" + GAME_ID;
+        assertEquals(401, sendHistory(source.uri().resolve(path), null).statusCode());
+        assertEquals(401, sendHistory(source.uri().resolve(path), GATEWAY_TOKEN).statusCode());
+        assertEquals(400, sendHistory(source.uri().resolve("/internal/games/ABC123"), COORDINATOR_TOKEN).statusCode());
+        assertEquals(404, sendHistory(source.uri().resolve("/internal/games/00000000-0000-0000-0000-000000000000"),
+                COORDINATOR_TOKEN).statusCode());
+
+        var response = sendHistory(source.uri().resolve(path), COORDINATOR_TOKEN);
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+        var game = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertEquals(java.util.Set.of("id", "whiteId", "blackId", "moves"), game.keySet());
+        assertEquals(GAME_ID, game.get("id").getAsString());
+        assertEquals(original.white().id(), game.get("whiteId").getAsString());
+        assertEquals(original.black().id(), game.get("blackId").getAsString());
+        assertEquals(original.game().moves().size(), game.getAsJsonArray("moves").size());
         assertEquals(original, repository.findByCode(original.code()).orElseThrow());
     }
 
@@ -251,7 +275,7 @@ class MatchesHttpIntegrationTest {
             assertEquals("2026-01-02T03:04:05Z", latest.get("createdAt").getAsString());
             assertEquals("Newer name", latest.getAsJsonObject("black").get("name").getAsString());
             var played = entries.get(1).getAsJsonObject();
-            assertEquals("separate-game-id", played.get("gameId").getAsString());
+            assertEquals(GAME_ID, played.get("gameId").getAsString());
             assertFalse(played.has("moves"));
             assertEquals("OLDER", entries.get(2).getAsJsonObject().get("code").getAsString());
             assertTrue(entries.get(2).getAsJsonObject().get("black").isJsonNull());

@@ -17,6 +17,7 @@ public final class GameHttpServer implements AutoCloseable {
     private static final String ROOM_VIEW_PATH = "/api/rooms/view";
     private static final String MATCH_HISTORY_PATH = "/api/matches";
     private static final String INTERNAL_ROOM_ENTRY_PATH = "/internal/rooms/participants";
+    private static final String INTERNAL_GAME_PATH = "/internal/games/{gameId}";
     private final Javalin server;
     private final int port;
 
@@ -65,6 +66,7 @@ public final class GameHttpServer implements AutoCloseable {
             if (commands != null) {
                 config.routes.post("/internal/rooms", commands::create);
                 if (commands.canEnterRooms()) config.routes.post(INTERNAL_ROOM_ENTRY_PATH, commands::enter);
+                config.routes.get(INTERNAL_GAME_PATH, commands::readGame);
             }
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));

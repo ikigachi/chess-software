@@ -126,6 +126,12 @@ public final class RoomJsonCodec {
         return gson.toJson(gameSnapshot(room));
     }
 
+    public String internalGame(Room room) {
+        Game game = room.game();
+        return gson.toJson(new InternalGameView(game.id(), room.white().id(), room.black() == null ? null : room.black().id(),
+                game.moves().stream().map(this::moveView).toList()));
+    }
+
     public String createdRoom(Room room, Instant createdAt) {
         var response = gson.toJsonTree(gameSnapshot(room)).getAsJsonObject();
         response.addProperty("createdAt", createdAt.toString());
@@ -166,6 +172,7 @@ public final class RoomJsonCodec {
     private record Snapshot(UserView viewer, RoomView room, Map<String, String> pieces, PresenceView presence,
                             String token, String message) {}
     private record GameSnapshot(String id, RoomView room, Map<String, String> pieces) {}
+    private record InternalGameView(String id, String whiteId, String blackId, List<MoveView> moves) {}
     private record PresenceView(boolean whiteConnected, boolean blackConnected) {}
     private record UserView(String id, String name) {}
     private record RoomView(String code, String turn, boolean inCheck, String winner, boolean stalemate,

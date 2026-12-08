@@ -17,7 +17,7 @@ public final class Main {
         String coordinatorToken = System.getenv("REGALIA_MATCHES_TOKEN");
         if (gatewayToken != null && gatewayToken.equals(coordinatorToken))
             throw new IllegalArgumentException("Match creation needs separate gateway and coordinator tokens.");
-        var games = new HttpGameReader(gameOrigin);
+        var games = new HttpGameReader(gameOrigin, coordinatorToken);
         HttpGameCommands commands;
         try {
             commands = gatewayToken == null ? null : new HttpGameCommands(gameOrigin, coordinatorToken);

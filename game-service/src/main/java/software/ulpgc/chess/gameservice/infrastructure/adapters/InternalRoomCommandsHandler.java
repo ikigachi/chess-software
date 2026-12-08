@@ -3,6 +3,7 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
+import software.ulpgc.chess.gameservice.application.ports.RoomByGameId;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.EnterRoomUseCase;
@@ -21,9 +22,10 @@ public final class InternalRoomCommandsHandler {
     private final RoomJsonCodec codec;
     private final EnterRoomUseCase enter;
     private final RoomCreationTime roomDates;
+    private final RoomByGameId games;
 
     public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec,
-                                       EnterRoomUseCase enter, RoomCreationTime roomDates) {
+                                       EnterRoomUseCase enter, RoomCreationTime roomDates, RoomByGameId games) {
         if (coordinatorToken == null || !coordinatorToken.matches("[A-Za-z0-9_-]{32,128}"))
             throw new IllegalArgumentException("The coordinator token must contain 32-128 URL-safe characters.");
         authorization = ("Bearer " + coordinatorToken).getBytes(StandardCharsets.UTF_8);
@@ -31,6 +33,7 @@ public final class InternalRoomCommandsHandler {
         this.codec = Objects.requireNonNull(codec);
         this.enter = enter;
         this.roomDates = Objects.requireNonNull(roomDates);
+        this.games = Objects.requireNonNull(games);
     }
 
     public void create(Context context) throws IOException {
@@ -39,7 +42,7 @@ public final class InternalRoomCommandsHandler {
         if (request.code() == null || !request.code().matches("[A-Z0-9_-]{1,30}"))
             throw new IllegalArgumentException("Use a canonical room code of 1-30 uppercase letters, digits, hyphens or underscores.");
         String gameId = request.gameId();
-        if (gameId != null && !gameId.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+        if (gameId != null && !isGameUuid(gameId))
             throw new IllegalArgumentException("Use a lowercase UUID for gameId.");
         User creator = new User(request.playerId(), request.name());
         try {
@@ -63,13 +66,34 @@ public final class InternalRoomCommandsHandler {
         HttpResponses.json(context, 200, codec.recordedMatch(room, createdAt));
     }
 
-    private RoomJsonCodec.InternalRoomCommand readRoomCommand(Context context) throws IOException {
+    void readGame(Context context) {
+        if (!authorizeCoordinator(context)) return;
+        String gameId = context.pathParam("gameId");
+        if (!isGameUuid(gameId)) throw new IllegalArgumentException("Use a lowercase UUID for gameId.");
+        var room = games.findByGameId(gameId);
+        if (room.isEmpty()) {
+            error(context, 404, "Game not found.");
+            return;
+        }
+        HttpResponses.json(context, 200, codec.internalGame(room.orElseThrow()));
+    }
+
+    private boolean isGameUuid(String gameId) {
+        return gameId.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    }
+
+    private boolean authorizeCoordinator(Context context) {
         String supplied = context.header("Authorization");
         if (supplied == null || !MessageDigest.isEqual(authorization, supplied.getBytes(StandardCharsets.UTF_8))) {
             context.header("WWW-Authenticate", "Bearer realm=\"match-coordinator\"");
             error(context, 401, "Coordinator authentication required.");
-            return null;
+            return false;
         }
+        return true;
+    }
+
+    private RoomJsonCodec.InternalRoomCommand readRoomCommand(Context context) throws IOException {
+        if (!authorizeCoordinator(context)) return null;
         String contentType = context.header("Content-Type");
         if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
             error(context, 415, "Expected application/json.");

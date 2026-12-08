@@ -2,7 +2,6 @@ package software.ulpgc.chess.matchesservice.application.usecases;
 
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.RecordedMatch;
-import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.matchesservice.application.ports.GameReader;
 import software.ulpgc.chess.matchesservice.application.ports.MatchCatalogReader;
 
@@ -25,24 +24,22 @@ public final class GetMatchUseCase {
         String normalized = code.strip().toUpperCase(Locale.ROOT);
         if (normalized.length() > 30) throw new IllegalArgumentException("The room code is too long.");
         var savedMatch = catalog.findByCode(normalized);
-        var room = games.findByRoomCode(normalized);
-        if (savedMatch.isEmpty()) return room.map(value -> new MatchDetails(value, Optional.empty()));
-        Room gameRoom = room.orElseThrow(() -> new IllegalStateException("The catalog game is unavailable."));
-        return Optional.of(combineWithCatalog(gameRoom, savedMatch.orElseThrow()));
+        if (savedMatch.isEmpty())
+            return games.findByRoomCode(normalized).map(room -> new MatchDetails(room, Optional.empty()));
+        RecordedMatch match = savedMatch.orElseThrow();
+        var game = games.findRecordedGame(match)
+                .orElseThrow(() -> new IllegalStateException("The catalog game is unavailable."));
+        return Optional.of(combineWithCatalog(game, match));
     }
 
-    private MatchDetails combineWithCatalog(Room gameRoom, RecordedMatch match) {
-        if (!gameRoom.game().id().equals(match.gameId()))
+    private MatchDetails combineWithCatalog(GameReader.GameWithSeats game, RecordedMatch match) {
+        if (!game.game().id().equals(match.gameId()))
             throw new IllegalStateException("The game does not match the catalog entry.");
-        if (!gameRoom.white().id().equals(match.white().id())
-                || !Objects.equals(playerId(gameRoom.black()), playerId(match.black())))
+        String catalogBlackId = match.black() == null ? null : match.black().id();
+        if (!match.white().id().equals(game.whiteId()) || !Objects.equals(catalogBlackId, game.blackId()))
             throw new IllegalStateException("The seats do not match the catalog entry.");
-        var room = new Room(match.code(), match.white(), match.black(), gameRoom.game());
+        var room = new Room(match.code(), match.white(), match.black(), game.game());
         return new MatchDetails(room, Optional.of(match.createdAt()));
-    }
-
-    private String playerId(User player) {
-        return player == null ? null : player.id();
     }
 
     public record MatchDetails(Room room, Optional<Instant> createdAt) {}

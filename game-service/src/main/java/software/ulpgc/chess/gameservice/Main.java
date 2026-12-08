@@ -41,7 +41,7 @@ public class Main {
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);
             var internalCreation = coordinatorToken == null ? null
-                    : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter, repository);
+                    : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter, repository, repository);
             var history = matches == null ? null : new MatchHistoryApiHandler(matches, sessions, codec);
             String stockfishPath = System.getenv("REGALIA_STOCKFISH_PATH");
             var duels = stockfishPath == null || stockfishPath.isBlank() ? null

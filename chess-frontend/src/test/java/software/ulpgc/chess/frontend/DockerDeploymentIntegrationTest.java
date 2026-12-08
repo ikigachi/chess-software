@@ -242,6 +242,7 @@ class DockerDeploymentIntegrationTest {
             assertEquals(room, loadState(white).get("room"));
             assertEquals(404, send(white, "/internal/matches", "POST", "{}").statusCode());
             assertEquals(404, send(white, "/internal/rooms", "POST", "{}").statusCode());
+            assertEquals(404, send(white, "/internal/games/" + gameId, "GET", null).statusCode());
             assertEquals(404, send(white, "/internal/players/alice/matches", "GET", null).statusCode());
             String blackToken = blackState.get("token").getAsString();
             assertEquals(blackState, loadState(black));

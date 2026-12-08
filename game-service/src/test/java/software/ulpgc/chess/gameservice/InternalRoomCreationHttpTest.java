@@ -15,6 +15,7 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.http.*;
 import java.time.Instant;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -47,7 +48,7 @@ class InternalRoomCreationHttpTest {
                 (credential, name) -> new User("visitor", name)), sessions, codec);
         var browserAccounts = new BrowserAccountApiHandler(access, sessions);
         server = enabled ? new GameHttpServer(0, rooms, games, profiles, browserAccounts,
-                new InternalRoomCommandsHandler(TOKEN, createOnce, codec, null, code -> CREATED_AT))
+                new InternalRoomCommandsHandler(TOKEN, createOnce, codec, null, code -> CREATED_AT, id -> Optional.empty()))
                 : new GameHttpServer(0, rooms, games, profiles, browserAccounts);
         server.start();
     }
@@ -179,7 +180,8 @@ class InternalRoomCreationHttpTest {
     @Test void invalidCoordinatorConfigurationCannotEnableTheHandler() {
         var create = new CreateRoomOnceUseCase(repository);
         for (String token : new String[]{null, "", "short", "x".repeat(129), " ".repeat(32)})
-            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCommandsHandler(token, create, new RoomJsonCodec(), null, code -> CREATED_AT));
+            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCommandsHandler(
+                    token, create, new RoomJsonCodec(), null, code -> CREATED_AT, id -> Optional.empty()));
     }
 
     private JsonObject state() throws Exception {

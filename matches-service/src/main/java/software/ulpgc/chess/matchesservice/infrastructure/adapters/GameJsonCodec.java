@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
+import software.ulpgc.chess.matchesservice.application.ports.GameReader.GameWithSeats;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +36,15 @@ final class GameJsonCodec {
         return readRoom(gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class));
     }
 
+    GameWithSeats readInternalGame(byte[] body) throws IOException {
+        JsonObject fields = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
+        String id = readRequiredString(fields, "id");
+        String whiteId = readRequiredString(fields, "whiteId");
+        if (!fields.has("blackId")) throw new IOException("Game response has no Black participant identifier.");
+        String blackId = fields.get("blackId").isJsonNull() ? null : readRequiredString(fields, "blackId");
+        return new GameWithSeats(readGame(id, fields, blackId != null), whiteId, blackId);
+    }
+
     RecordedMatch readCreatedMatch(byte[] body) throws IOException {
         JsonObject response = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
         Room room = readRoom(response);
@@ -56,7 +66,11 @@ final class GameJsonCodec {
         JsonObject room = readRequiredObject(fields, "room");
         User white = readUser(readRequiredObject(room, "white"));
         User black = readBlackParticipant(room);
-        var history = room.get("moves");
+        return new Room(readRequiredString(room, "code"), white, black, readGame(id, room, black != null));
+    }
+
+    private Game readGame(String id, JsonObject fields, boolean hasBlack) throws IOException {
+        var history = fields.get("moves");
         if (history == null || !history.isJsonArray()) throw new IOException("Game response has no move history.");
         var moves = new ArrayList<Move>();
         for (var element : history.getAsJsonArray()) {
@@ -67,8 +81,8 @@ final class GameJsonCodec {
                     : Promotion.valueOf(capitalize(readRequiredString(move, "promotion")));
             moves.add(new Move(Square.at(readRequiredString(move, "from")), Square.at(readRequiredString(move, "to")), promotion));
         }
-        if (black == null && !moves.isEmpty()) throw new IOException("Game has moves without a Black participant.");
-        return new Room(readRequiredString(room, "code"), white, black, Game.replay(id, moves));
+        if (!hasBlack && !moves.isEmpty()) throw new IOException("Game has moves without a Black participant.");
+        return Game.replay(id, moves);
     }
 
     private User readBlackParticipant(JsonObject room) throws IOException {

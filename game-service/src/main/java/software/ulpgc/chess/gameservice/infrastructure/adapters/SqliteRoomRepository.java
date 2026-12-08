@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.ports.RoomByGameId;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
@@ -15,7 +16,10 @@ import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 
-public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime {
+public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime, RoomByGameId {
+    private static final String ROOM_COLUMNS = "SELECT code, game_id, white_id, white_name, black_id, black_name FROM rooms";
+    private static final String ROOM_BY_CODE = ROOM_COLUMNS + " WHERE code = ?";
+    private static final String ROOM_BY_GAME_ID = ROOM_COLUMNS + " WHERE game_id = ?";
     private final SqliteDatabase database;
     private final SqliteGameHistory history;
 
@@ -39,10 +43,19 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
 
     @Override public Optional<Room> findByCode(String code) {
         if (code == null || code.isBlank()) throw new IllegalArgumentException("Room code cannot be empty");
+        return findRoom(ROOM_BY_CODE, code);
+    }
+
+    @Override public Optional<Room> findByGameId(String gameId) {
+        if (gameId == null || gameId.isBlank()) throw new IllegalArgumentException("Game identifier cannot be empty");
+        return findRoom(ROOM_BY_GAME_ID, gameId);
+    }
+
+    private Optional<Room> findRoom(String sql, String key) {
         try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                Optional<Room> room = readRoom(connection, code);
+                Optional<Room> room = readRoom(connection, sql, key);
                 connection.commit();
                 return room;
             } catch (SQLException | IllegalArgumentException exception) {
@@ -54,17 +67,17 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         }
     }
 
-    private Optional<Room> readRoom(Connection connection, String code) throws SQLException {
-        try (PreparedStatement query = connection.prepareStatement("""
-                SELECT game_id, white_id, white_name, black_id, black_name FROM rooms WHERE code = ?
-                """)) {
-            query.setString(1, code);
+    private Optional<Room> readRoom(Connection connection, String sql, String key) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(sql)) {
+            query.setString(1, key);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
+                String code = rows.getString("code");
                 String gameId = rows.getString("game_id");
                 User white = new User(rows.getString("white_id"), rows.getString("white_name"));
                 String blackId = rows.getString("black_id");
                 User black = blackId == null ? null : new User(blackId, rows.getString("black_name"));
+                if (rows.next()) throw new SQLException("More than one room matches the stored game identifier.");
                 return Optional.of(new Room(code, white, black, history.readGame(connection, code, gameId)));
             }
         }
@@ -129,7 +142,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
 
     private Room readCreatedRoom(Connection connection, RoomCreation creation) throws SQLException {
         try {
-            Room stored = readRoom(connection, creation.room().code())
+            Room stored = readRoom(connection, ROOM_BY_CODE, creation.room().code())
                     .orElseThrow(() -> new SQLException("The created room is missing."));
             creation.validateStoredRoom(stored);
             return stored;
