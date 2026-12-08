@@ -23,12 +23,12 @@ public final class CreateMatchUseCase {
 
         RecordedMatch match;
         try {
-            match = games.createOnce(reservation.operationKey(), reservation.code(), reservation.creator());
+            match = games.createOnce(reservation);
         } catch (GameCreator.CreationConflict conflict) {
             creations.reject(reservation.operationKey());
             throw MatchCreationStore.CreationConflict.rejectedCreation();
         }
-        if (match == null || !reservation.code().equals(match.code()) || !reservation.creator().equals(match.white()))
+        if (!reservation.matchesGame(match))
             throw new IllegalStateException("The game response does not match the reservation.");
         return creations.confirm(reservation.operationKey(), match);
     }

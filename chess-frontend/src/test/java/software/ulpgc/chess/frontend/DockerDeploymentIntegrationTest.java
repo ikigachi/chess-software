@@ -233,7 +233,10 @@ class DockerDeploymentIntegrationTest {
 
             var created = awaitCoordinatedCreation(white, creation);
             assertEquals("/games/" + code, created.headers().firstValue("Location").orElseThrow());
-            var room = readJsonResponse(created, 201).getAsJsonObject("room");
+            var initial = readJsonResponse(created, 201);
+            String gameId = initial.get("id").getAsString();
+            assertEquals(gameId, UUID.fromString(gameId).toString());
+            var room = initial.getAsJsonObject("room");
             assertEquals(code, room.get("code").getAsString());
             assertEquals(whiteState.getAsJsonObject("viewer").get("id"), room.getAsJsonObject("white").get("id"));
             assertEquals(room, loadState(white).get("room"));
@@ -249,6 +252,7 @@ class DockerDeploymentIntegrationTest {
             var played = recordMove(white, code, whiteState.get("token").getAsString(), "e2", "e4");
             runCompose("up", "-d", "--no-deps", "--force-recreate", "matches-service");
             var recovered = readJsonResponse(awaitCoordinatedCreation(white, creation), 201);
+            assertEquals(gameId, recovered.get("id").getAsString());
             assertEquals(played.get("room"), recovered.get("room"));
             assertEquals(1, recovered.getAsJsonObject("room").getAsJsonArray("moves").size());
         }

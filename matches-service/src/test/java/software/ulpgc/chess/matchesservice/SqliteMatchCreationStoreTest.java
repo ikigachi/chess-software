@@ -27,17 +27,43 @@ class SqliteMatchCreationStoreTest {
     @Test void aReservationSurvivesReopeningAndRetainsItsConfirmedGameReference() {
         MatchCreation pending = openStore().reserve("first-key", "ROOM01", alice);
         assertFalse(pending.isConfirmed());
+        assertNotNull(pending.requestedGameId());
 
         var reopened = openStore();
         assertEquals(pending, reopened.reserve("first-key", "ROOM01", alice));
-        var match = new RecordedMatch(pending.code(), "game-distinct-from-room", alice, null, Instant.EPOCH);
+        assertThrows(CreationConflict.class, () -> reopened.confirm("first-key",
+                new RecordedMatch(pending.code(), "unexpected-game", alice, null, Instant.EPOCH)));
+        assertEquals(pending, reopened.reserve("first-key", "ROOM01", alice));
+        var match = new RecordedMatch(pending.code(), pending.requestedGameId().toString(), alice, null, Instant.EPOCH);
         MatchCreation confirmed = reopened.confirm("first-key", match);
         assertTrue(confirmed.isConfirmed());
-        assertEquals("game-distinct-from-room", confirmed.gameId());
+        assertEquals(pending.requestedGameId().toString(), confirmed.gameId());
 
         var afterConfirmation = openStore();
         assertEquals(confirmed, afterConfirmation.confirm(pending.operationKey(), match));
         assertEquals(confirmed, afterConfirmation.reserve("first-key", "ROOM01", alice));
+    }
+
+    @Test void initializesAnExistingDatabaseWithAPendingRequestThatHasNoRequestedGameId() throws SQLException {
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + databasePath());
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TABLE match_creations (
+                        operation_key TEXT NOT NULL PRIMARY KEY, code TEXT NOT NULL UNIQUE,
+                        creator_id TEXT NOT NULL, creator_name TEXT NOT NULL, game_id TEXT UNIQUE
+                    )
+                    """);
+            statement.executeUpdate("""
+                    INSERT INTO match_creations VALUES ('old-key', 'OLD01', 'alice', 'Recorded Alice', NULL)
+                    """);
+        }
+
+        var store = openStore();
+        var pending = store.reserve("old-key", "OLD01", alice);
+        assertFalse(pending.isConfirmed());
+        assertNull(pending.requestedGameId());
+        assertEquals("OLD01", store.confirm("old-key", new RecordedMatch("OLD01", "OLD01", alice, null, Instant.EPOCH)).gameId());
+        assertNotNull(openStore().reserve("new-key", "NEW01", alice).requestedGameId());
     }
 
     @Test void conflictsCannotReplaceTheRequestOrReuseAConfirmedGame() {
@@ -47,22 +73,22 @@ class SqliteMatchCreationStoreTest {
         assertThrows(CreationConflict.class, () -> store.reserve("first-key", "ROOM01", bob));
         assertThrows(CreationConflict.class, () -> store.reserve("first-key", "ROOM01", new User(alice.id(), "Changed name")));
         assertThrows(CreationConflict.class, () -> store.reserve("other-key", "ROOM01", alice));
-        var aliceMatch = new RecordedMatch("ROOM01", "GAME01", alice, null, Instant.EPOCH);
-        var bobMatch = new RecordedMatch("ROOM02", "GAME02", bob, null, Instant.EPOCH);
+        var aliceMatch = new RecordedMatch("ROOM01", first.requestedGameId().toString(), alice, null, Instant.EPOCH);
         assertThrows(CreationConflict.class, () -> store.confirm("unknown-key", aliceMatch));
         assertEquals(first, store.reserve("first-key", "ROOM01", alice));
 
         var confirmed = store.confirm("first-key", aliceMatch);
         var second = store.reserve("other-key", "ROOM02", bob);
+        var bobMatch = new RecordedMatch("ROOM02", second.requestedGameId().toString(), bob, null, Instant.EPOCH);
         assertThrows(CreationConflict.class, () -> store.confirm("first-key",
-                new RecordedMatch("ROOM01", "GAME02", alice, null, Instant.EPOCH)));
+                new RecordedMatch("ROOM01", bobMatch.gameId(), alice, null, Instant.EPOCH)));
         assertThrows(CreationConflict.class, () -> store.confirm("other-key",
-                new RecordedMatch("ROOM02", "GAME01", bob, null, Instant.EPOCH)));
+                new RecordedMatch("ROOM02", aliceMatch.gameId(), bob, null, Instant.EPOCH)));
         assertThrows(CreationConflict.class, () -> store.confirm("other-key",
-                new RecordedMatch("ROOM01", "GAME02", bob, null, Instant.EPOCH)));
+                new RecordedMatch("ROOM01", bobMatch.gameId(), bob, null, Instant.EPOCH)));
         assertEquals(second, store.reserve("other-key", "ROOM02", bob));
         assertEquals(confirmed, store.reserve("first-key", "ROOM01", alice));
-        assertEquals("GAME02", store.confirm("other-key", bobMatch).gameId());
+        assertEquals(bobMatch.gameId(), store.confirm("other-key", bobMatch).gameId());
     }
 
     @Test void twoStoreInstancesCannotReserveTheSameRoomForDifferentRequests() throws Exception {
@@ -88,7 +114,7 @@ class SqliteMatchCreationStoreTest {
     @Test void aStorageFailureLeavesTheReservationPendingAndCanBeRetried() throws SQLException {
         var store = openStore();
         var pending = store.reserve("first-key", "ROOM01", alice);
-        var match = new RecordedMatch(pending.code(), "GAME01", alice, null, Instant.EPOCH);
+        var match = new RecordedMatch(pending.code(), pending.requestedGameId().toString(), alice, null, Instant.EPOCH);
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + databasePath());
              var statement = connection.createStatement()) {
             statement.executeUpdate("""
@@ -100,7 +126,7 @@ class SqliteMatchCreationStoreTest {
             assertEquals(pending, openStore().reserve("first-key", "ROOM01", alice));
             statement.executeUpdate("DROP TRIGGER fail_confirmation");
         }
-        assertEquals("GAME01", openStore().confirm("first-key", match).gameId());
+        assertEquals(match.gameId(), openStore().confirm("first-key", match).gameId());
     }
 
     @Test void aFailedReleaseRollsBackTheRejectedKeyAndADuplicateRejectionCannotReleaseANewReservation() throws SQLException {
@@ -121,7 +147,8 @@ class SqliteMatchCreationStoreTest {
         store.reject("first-key");
         assertEquals(replacement, openStore().reserve("second-key", "ROOM01", bob));
         assertThrows(CreationConflict.class, () -> openStore().reserve("first-key", "ROOM02", alice));
-        var confirmed = store.confirm("second-key", new RecordedMatch("ROOM01", "GAME01", bob, null, Instant.EPOCH));
+        var confirmed = store.confirm("second-key",
+                new RecordedMatch("ROOM01", replacement.requestedGameId().toString(), bob, null, Instant.EPOCH));
         assertThrows(IllegalStateException.class, () -> store.reject("second-key"));
         assertEquals(confirmed, openStore().reserve("second-key", "ROOM01", bob));
     }

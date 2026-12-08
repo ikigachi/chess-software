@@ -11,6 +11,7 @@ import software.ulpgc.chess.gameservice.application.ports.AccountRegistration;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
+import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
 import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.EnterMatchUseCase;
@@ -269,22 +270,25 @@ class MatchesHttpIntegrationTest {
 
     @Test void theCreationAdapterCanRetryAgainstGameServiceWithoutReplacingTheRoomOrItsMoves() {
         var creator = new User("creator-id", "Recorded Álix");
+        var reservation = MatchCreation.pending("creation-1", "NEW001", creator);
         try (var unavailable = new HttpGameCommands(source.uri(), "test-matches-invalid-key-0123456789")) {
-            assertThrows(IllegalStateException.class, () -> unavailable.createOnce("creation-1", "NEW001", creator));
+            assertThrows(IllegalStateException.class, () -> unavailable.createOnce(reservation));
             assertTrue(repository.findByCode("NEW001").isEmpty());
         }
         try (var creations = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
-            var initial = creations.createOnce("creation-1", "NEW001", creator);
+            var initial = creations.createOnce(reservation);
             assertEquals("NEW001", initial.code());
+            assertEquals(reservation.requestedGameId().toString(), initial.gameId());
             assertEquals(creator, initial.white());
             Room played = repository.findByCode("NEW001").orElseThrow().join(new User("opponent", "Opponent"))
                     .move(creator, new Move(Square.at("e2"), Square.at("e4")));
             repository.save(played);
-            var replay = creations.createOnce("creation-1", "NEW001", creator);
+            var replay = creations.createOnce(reservation);
             assertEquals(played.game().id(), replay.gameId());
             assertEquals(played.black(), replay.black());
             assertEquals(initial.createdAt(), replay.createdAt());
-            assertThrows(GameCreator.CreationConflict.class, () -> creations.createOnce("creation-1", "NEW002", creator));
+            assertThrows(GameCreator.CreationConflict.class, () -> creations.createOnce(
+                    MatchCreation.pending("creation-1", "NEW002", creator)));
             assertTrue(repository.findByCode("NEW002").isEmpty());
             assertEquals(played, repository.findByCode("NEW001").orElseThrow());
         }
@@ -311,9 +315,10 @@ class MatchesHttpIntegrationTest {
 
     @Test void aLostGameConfirmationCanBeRecoveredAfterRestartingTheCoordinator() throws Exception {
         try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
-            try (var coordinator = startCoordinator((key, code, player) -> {
-                assertEquals("gateway-creation-1", key);
-                creator.createOnce(key, code, player);
+            try (var coordinator = startCoordinator(reservation -> {
+                assertEquals("gateway-creation-1", reservation.operationKey());
+                assertEquals(reservation, openCreationStore().reserve(reservation.operationKey(), reservation.code(), reservation.creator()));
+                creator.createOnce(reservation);
                 throw new IllegalStateException("Game reply was lost after committing.");
             })) {
                 var uncertain = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
@@ -324,6 +329,8 @@ class MatchesHttpIntegrationTest {
             }
 
             Room originalRoom = repository.findByCode("NEW003").orElseThrow();
+            var pending = openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR);
+            assertEquals(pending.requestedGameId().toString(), originalRoom.game().id());
             Room played = originalRoom.join(new User("opponent", "Opponent"))
                     .move(MATCH_CREATOR, new Move(Square.at("e2"), Square.at("e4")));
             repository.save(played);
@@ -335,7 +342,7 @@ class MatchesHttpIntegrationTest {
                 assertEquals(played.game().id(), openCreationStore().reserve("gateway-creation-1", "NEW003", MATCH_CREATOR).gameId());
             }
         }
-        try (var restarted = startCoordinator((key, code, player) -> {
+        try (var restarted = startCoordinator(reservation -> {
             throw new AssertionError("The confirmed reservation must be returned without a new request.");
         })) {
             assertEquals(201, sendCreation(restarted.uri(), GATEWAY_TOKEN, CREATION_REQUEST).statusCode());
@@ -344,7 +351,7 @@ class MatchesHttpIntegrationTest {
 
     @Test void definitiveGameRejectionReleasesTheCodeAndSurvivesACoordinatorRestart() throws Exception {
         try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
-            creator.createOnce("gateway-creation-1", "OTHER", MATCH_CREATOR);
+            creator.createOnce(MatchCreation.pending("gateway-creation-1", "OTHER", MATCH_CREATOR));
             Room existing = repository.findByCode("OTHER").orElseThrow();
             String rejection;
             try (var coordinator = startCoordinator(creator)) {
@@ -354,9 +361,9 @@ class MatchesHttpIntegrationTest {
                 assertTrue(repository.findByCode("NEW003").isEmpty());
             }
 
-            try (var restarted = startCoordinator((key, code, player) -> {
-                assertEquals("new-operation-key", key);
-                return creator.createOnce(key, code, player);
+            try (var restarted = startCoordinator(reservation -> {
+                assertEquals("new-operation-key", reservation.operationKey());
+                return creator.createOnce(reservation);
             })) {
                 var repeated = sendCreation(restarted.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
                 assertEquals(409, repeated.statusCode());
@@ -366,6 +373,31 @@ class MatchesHttpIntegrationTest {
                 assertEquals(201, next.statusCode());
                 assertEquals(MATCH_CREATOR, repository.findByCode("NEW003").orElseThrow().white());
                 assertEquals(existing, repository.findByCode("OTHER").orElseThrow());
+            }
+        }
+    }
+
+    @Test void aPendingRequestFromBeforeTheUpgradeRecoversItsGameUnderTheOriginalIdentifier() throws Exception {
+        var reservation = new MatchCreation("gateway-creation-1", "NEW003", MATCH_CREATOR, null, null);
+        try (var creator = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN);
+             var connection = DriverManager.getConnection("jdbc:sqlite:" + creationDatabasePath());
+             var insert = connection.prepareStatement("""
+                     INSERT INTO match_creations (operation_key, code, creator_id, creator_name) VALUES (?, ?, ?, ?)
+                     """)) {
+            var original = creator.createOnce(reservation);
+            assertEquals("NEW003", original.gameId());
+            insert.setString(1, reservation.operationKey());
+            insert.setString(2, reservation.code());
+            insert.setString(3, reservation.creator().id());
+            insert.setString(4, reservation.creator().name());
+            assertEquals(1, insert.executeUpdate());
+
+            try (var coordinator = startCoordinator(creator)) {
+                var recovered = sendCreation(coordinator.uri(), GATEWAY_TOKEN, CREATION_REQUEST);
+                assertEquals(201, recovered.statusCode());
+                assertEquals(original.gameId(),
+                        JsonParser.parseString(recovered.body()).getAsJsonObject().get("gameId").getAsString());
+                assertEquals(original.gameId(), repository.findByCode(original.code()).orElseThrow().game().id());
             }
         }
     }
@@ -404,7 +436,7 @@ class MatchesHttpIntegrationTest {
 
     @Test void browserCredentialsAndTheReverseServiceCredentialCannotAssertAnActor() throws Exception {
         assertEquals(404, sendCreation(matches.uri(), GATEWAY_TOKEN, CREATION_REQUEST).statusCode());
-        try (var coordinator = startCoordinator((key, code, creator) -> {
+        try (var coordinator = startCoordinator(reservation -> {
             throw new AssertionError("An unauthorized or invalid request reached the game creator.");
         })) {
             var unauthenticated = sendCreation(coordinator.uri(), null, CREATION_REQUEST);

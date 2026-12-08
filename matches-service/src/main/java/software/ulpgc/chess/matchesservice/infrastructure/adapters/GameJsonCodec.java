@@ -5,18 +5,22 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.UUID;
 
 final class GameJsonCodec {
     private final Gson gson = new GsonBuilder().setStrictness(Strictness.STRICT).create();
 
-    String writeCreationRequest(String operationKey, String code, User creator) {
-        return gson.toJson(new CreationRequest(operationKey, code, creator.id(), creator.name()));
+    String writeCreationRequest(MatchCreation reservation) {
+        User creator = reservation.creator();
+        return gson.toJson(new CreationRequest(reservation.operationKey(), reservation.code(),
+                creator.id(), creator.name(), reservation.requestedGameId()));
     }
 
     String writeEntryRequest(String code, User player) {
@@ -94,6 +98,6 @@ final class GameJsonCodec {
         return value.getAsString();
     }
 
-    private record CreationRequest(String operationKey, String code, String playerId, String name) {}
+    private record CreationRequest(String operationKey, String code, String playerId, String name, UUID gameId) {}
     private record EntryRequest(String code, String playerId, String name) {}
 }
