@@ -252,7 +252,7 @@ Services communicate through HTTP and JSON using application ports and infrastru
 | Storage port | `game-service/application/ports/RoomRepository` |
 | Player identity port | `game-service/application/ports/PlayerIdentity`, implemented by `infrastructure/adapters/HttpPlayerService` |
 | Player profile updates | `game-service/application/ports/PlayerProfileUpdater`, implemented by the same `HttpPlayerService` adapter; `PlayerProfileUseCases` validates names and preserves identity |
-| Storage adapter | `infrastructure/adapters/SqliteRoomRepository` coordinates room metadata and the transaction; its package-private `SqliteGameHistory` reads and writes ordered moves and reconstructs `Game`. `SqliteDatabase` initializes storage and configures connections. Tests can use `InMemoryRoomRepository` |
+| Storage adapter | `infrastructure/adapters/SqliteRoomRepository` coordinates room metadata and the transaction. Its package-private `SqliteGameStore` registers games, tracks player assignments and reads and writes ordered moves. `SqliteDatabase` initializes storage and configures connections. Tests can use `InMemoryRoomRepository` |
 | Incoming HTTP adapters | `infrastructure/adapters/RoomApiHandler`, `GameApiHandler` and `PlayerProfileApiHandler`, registered by `GameHttpServer` |
 | Transport support | `infrastructure/http`: `RoomJsonCodec`, `ApiMessages`, `HttpResponses` |
 | Sessions | `infrastructure/adapters/BrowserSessions` |
@@ -262,7 +262,7 @@ Services communicate through HTTP and JSON using application ports and infrastru
 
 Game-service package paths are relative to `software/ulpgc/chess/gameservice`. Its `Main` connects the collaborators through constructors. Storage-facing use cases depend on `RoomRepository`, while `EnterRoomUseCase` composes lookup and joining. Domain rules do not depend on HTTP, JSON or storage implementations.
 
-Room coordination and chess operations remain separate use cases. Within SQLite, `SqliteRoomRepository` handles room identifiers, participant snapshots and the game reference, while `SqliteGameHistory` handles move order, promotion values and replay. The history component uses the repository's connection. Room metadata and moves are read in one transaction. Operations that save both roll back together when either write fails.
+Room coordination and chess operations remain separate use cases. Within SQLite, `SqliteRoomRepository` handles room identifiers, participant snapshots and the game reference. `SqliteGameStore` registers games using their IDs and assigned player IDs and manages move order, promotion values and replay. The store uses the repository's connection so a failure when creating a room or registering its game rolls back both writes.
 
 `GameHttpServer` declares the Javalin routes, including `get("/games/{id}", ...)` and `post("/games", ...)`. Its handlers adapt the Javalin `Context` to the existing use cases. Room operations execute one at a time to preserve consistent updates. This follows the framework used in the classroom example.
 

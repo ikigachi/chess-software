@@ -107,6 +107,7 @@ class RoomCreationStoreTest {
         var database = database();
         var repository = new SqliteRoomRepository(database);
         var create = new CreateRoomOnceUseCase(repository);
+        String gameId = "created-game";
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
             statement.executeUpdate("""
                     CREATE TRIGGER reject_creation BEFORE INSERT ON room_creations
@@ -114,10 +115,11 @@ class RoomCreationStoreTest {
                     """);
         }
 
-        var failure = assertThrows(IllegalStateException.class, () -> create.execute("key", "ROOM01", white));
+        var failure = assertThrows(IllegalStateException.class, () -> create.execute("key", "ROOM01", white, gameId));
 
         assertInstanceOf(SQLException.class, failure.getCause());
         assertTrue(repository.findByCode("ROOM01").isEmpty());
+        assertTrue(repository.findByGameId(gameId).isEmpty());
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
             try (var rows = statement.executeQuery("SELECT COUNT(*) FROM room_creations")) {
                 assertTrue(rows.next());
@@ -125,7 +127,9 @@ class RoomCreationStoreTest {
             }
             statement.executeUpdate("DROP TRIGGER reject_creation");
         }
-        assertEquals(Room.create("ROOM01", white), create.execute("key", "ROOM01", white));
+        Room expected = new Room("ROOM01", white, null, Game.initial(gameId));
+        assertEquals(expected, create.execute("key", "ROOM01", white, gameId));
+        assertEquals(GameWithSeats.from(expected), repository.findByGameId(gameId).orElseThrow());
     }
 
     @Test void simultaneousMemoryRetriesReturnTheSameCreatedRoom() {

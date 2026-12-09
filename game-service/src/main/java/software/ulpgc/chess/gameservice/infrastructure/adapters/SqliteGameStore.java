@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.Game;
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Promotion;
 import software.ulpgc.chess.application.domain.model.Square;
@@ -11,12 +12,53 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 
-final class SqliteGameHistory {
-    void registerGame(Connection connection, String gameId) throws SQLException {
+final class SqliteGameStore {
+    void registerGame(Connection connection, String gameId, String whiteId, String blackId) throws SQLException {
         try (var insert = connection.prepareStatement("INSERT INTO games (id) VALUES (?)")) {
             insert.setString(1, gameId);
             insert.executeUpdate();
+        }
+        writeSeats(connection, gameId, whiteId, blackId,
+                "INSERT INTO game_seats (white_id, black_id, game_id) VALUES (?, ?, ?)");
+    }
+
+    void updateSeats(Connection connection, String gameId, String whiteId, String blackId) throws SQLException {
+        writeSeats(connection, gameId, whiteId, blackId,
+                "UPDATE game_seats SET white_id = ?, black_id = ? WHERE game_id = ?");
+    }
+
+    private void writeSeats(Connection connection, String gameId, String whiteId, String blackId, String sql)
+            throws SQLException {
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, whiteId);
+            statement.setString(2, blackId);
+            statement.setString(3, gameId);
+            statement.executeUpdate();
+        }
+    }
+
+    void assignBlackSeat(Connection connection, String gameId, String whiteId, String blackId) throws SQLException {
+        try (var update = connection.prepareStatement("""
+                UPDATE game_seats SET black_id = ? WHERE game_id = ? AND white_id = ? AND black_id IS NULL
+                """)) {
+            update.setString(1, blackId);
+            update.setString(2, gameId);
+            update.setString(3, whiteId);
+            if (update.executeUpdate() == 0 && findSeats(connection, gameId).isPresent())
+                throw new SQLException("The game seats do not match the stored room.");
+        }
+    }
+
+    Optional<GameSeats> findSeats(Connection connection, String gameId) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT white_id, black_id FROM game_seats WHERE game_id = ?")) {
+            query.setString(1, gameId);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                return Optional.of(new GameSeats(rows.getString("white_id"), rows.getString("black_id")));
+            }
         }
     }
 
@@ -92,4 +134,10 @@ final class SqliteGameHistory {
     }
 
     private record HistoryKey(String table, String column, String value) {}
+
+    record GameSeats(String whiteId, String blackId) {
+        boolean matches(GameWithSeats expected) {
+            return expected.whiteId().equals(whiteId) && Objects.equals(blackId, expected.blackId());
+        }
+    }
 }

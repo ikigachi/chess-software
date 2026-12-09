@@ -21,11 +21,11 @@ import java.util.Optional;
 public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime,
         GameById, GameHistoryWriter, BlackSeatWriter {
     private final SqliteDatabase database;
-    private final SqliteGameHistory history;
+    private final SqliteGameStore games;
 
     public SqliteRoomRepository(SqliteDatabase database) {
         this.database = Objects.requireNonNull(database);
-        this.history = new SqliteGameHistory();
+        this.games = new SqliteGameStore();
     }
 
     @Override public Instant createdAt(String code) {
@@ -78,16 +78,16 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
                 User white = new User(rows.getString("white_id"), rows.getString("white_name"));
                 String blackId = rows.getString("black_id");
                 User black = blackId == null ? null : new User(blackId, rows.getString("black_name"));
-                return Optional.of(new Room(code, white, black, history.readGame(connection, code, gameId)));
+                return Optional.of(new Room(code, white, black, games.readGame(connection, code, gameId)));
             }
         }
     }
 
     private Optional<GameWithSeats> readGameWithSeats(Connection connection, String gameId) throws SQLException {
-        var assignedSeats = readAssignedSeats(connection, gameId);
+        var assignedSeats = games.findSeats(connection, gameId);
         if (assignedSeats.isPresent()) {
-            GameSeats seats = assignedSeats.orElseThrow();
-            return Optional.of(new GameWithSeats(history.readGameById(connection, gameId), seats.whiteId(), seats.blackId()));
+            var seats = assignedSeats.orElseThrow();
+            return Optional.of(new GameWithSeats(games.readGameById(connection, gameId), seats.whiteId(), seats.blackId()));
         }
         return readLegacyGame(connection, gameId).map(LegacyGame::gameWithSeats);
     }
@@ -107,19 +107,9 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
                 String blackId = rows.getString("black_id");
                 String legacyCode = rows.getString("legacy_room_code");
                 if (rows.next()) throw new SQLException("More than one room matches the stored game identifier.");
-                Game game = legacyCode == null ? history.readGameById(connection, gameId)
-                        : history.readGame(connection, legacyCode, gameId);
+                Game game = legacyCode == null ? games.readGameById(connection, gameId)
+                        : games.readGame(connection, legacyCode, gameId);
                 return Optional.of(new LegacyGame(roomCode, new GameWithSeats(game, whiteId, blackId)));
-            }
-        }
-    }
-
-    private Optional<GameSeats> readAssignedSeats(Connection connection, String gameId) throws SQLException {
-        try (var query = connection.prepareStatement("SELECT white_id, black_id FROM game_seats WHERE game_id = ?")) {
-            query.setString(1, gameId);
-            try (var rows = query.executeQuery()) {
-                if (!rows.next()) return Optional.empty();
-                return Optional.of(new GameSeats(rows.getString("white_id"), rows.getString("black_id")));
             }
         }
     }
@@ -132,9 +122,9 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
                 if (insertInitialRoom(connection, room)) registerGame(connection, room);
                 else {
                     updateRoomParticipants(connection, room);
-                    writeGameSeats(connection, room, "UPDATE game_seats SET white_id = ?, black_id = ? WHERE game_id = ?");
+                    games.updateSeats(connection, room.game().id(), room.white().id(), blackId(room));
                 }
-                history.saveMoves(connection, room.code(), room.game());
+                games.saveMoves(connection, room.code(), room.game());
                 connection.commit();
             } catch (SQLException exception) {
                 rollback(connection, exception);
@@ -151,7 +141,8 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             connection.setAutoCommit(false);
             try {
                 boolean assigned = assignRoomBlackSeat(connection, joinedRoom);
-                if (assigned) assignGameBlackSeat(connection, joinedRoom);
+                if (assigned)
+                    games.assignBlackSeat(connection, joinedRoom.game().id(), joinedRoom.white().id(), joinedRoom.black().id());
                 connection.commit();
                 return assigned;
             } catch (SQLException exception) {
@@ -178,19 +169,6 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         }
     }
 
-    private void assignGameBlackSeat(Connection connection, Room room) throws SQLException {
-        String gameId = room.game().id();
-        try (var update = connection.prepareStatement("""
-                UPDATE game_seats SET black_id = ? WHERE game_id = ? AND white_id = ? AND black_id IS NULL
-                """)) {
-            update.setString(1, room.black().id());
-            update.setString(2, gameId);
-            update.setString(3, room.white().id());
-            if (update.executeUpdate() == 0 && readAssignedSeats(connection, gameId).isPresent())
-                throw new SQLException("The game seats do not match the stored room.");
-        }
-    }
-
     @Override public boolean saveGameIfCurrent(GameWithSeats expected, Game updated) {
         if (!expected.game().id().equals(updated.id())) throw new IllegalArgumentException("The game identifier cannot change.");
         try (var connection = database.openConnection()) {
@@ -210,17 +188,17 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
 
     private boolean saveCurrentGame(Connection connection, GameWithSeats expected, Game updated) throws SQLException {
         String gameId = updated.id();
-        var seats = readAssignedSeats(connection, gameId);
+        var seats = games.findSeats(connection, gameId);
         if (seats.isEmpty()) {
             var stored = readLegacyGame(connection, gameId).filter(game -> expected.equals(game.gameWithSeats()));
             if (stored.isEmpty()) return false;
-            history.saveMoves(connection, stored.orElseThrow().roomCode(), updated);
+            games.saveMoves(connection, stored.orElseThrow().roomCode(), updated);
             return true;
         }
 
-        if (!seats.orElseThrow().equals(new GameSeats(expected.whiteId(), expected.blackId()))
-                || !history.readGameById(connection, gameId).equals(expected.game())) return false;
-        history.saveMovesById(connection, updated);
+        if (!seats.orElseThrow().matches(expected)
+                || !games.readGameById(connection, gameId).equals(expected.game())) return false;
+        games.saveMovesById(connection, updated);
         return true;
     }
 
@@ -254,18 +232,12 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
     }
 
     private void registerGame(Connection connection, Room room) throws SQLException {
-        history.registerGame(connection, room.game().id());
-        writeGameSeats(connection, room, "INSERT INTO game_seats (white_id, black_id, game_id) VALUES (?, ?, ?)");
+        games.registerGame(connection, room.game().id(), room.white().id(), blackId(room));
     }
 
-    private void writeGameSeats(Connection connection, Room room, String sql) throws SQLException {
-        GameSeats seats = GameSeats.from(room);
-        try (var statement = connection.prepareStatement(sql)) {
-            statement.setString(1, seats.whiteId());
-            statement.setString(2, seats.blackId());
-            statement.setString(3, room.game().id());
-            statement.executeUpdate();
-        }
+    private String blackId(Room room) {
+        User black = room.black();
+        return black == null ? null : black.id();
     }
 
     private boolean insertInitialRoom(Connection connection, Room room) throws SQLException {
@@ -342,7 +314,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         User black = room.black();
         statement.setString(firstParameter, room.white().id());
         statement.setString(firstParameter + 1, room.white().name());
-        statement.setString(firstParameter + 2, black == null ? null : black.id());
+        statement.setString(firstParameter + 2, blackId(room));
         statement.setString(firstParameter + 3, black == null ? null : black.name());
     }
 
@@ -357,12 +329,6 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
     @FunctionalInterface
     private interface StoredRead<T> {
         Optional<T> execute(Connection connection) throws SQLException;
-    }
-
-    private record GameSeats(String whiteId, String blackId) {
-        static GameSeats from(Room room) {
-            return new GameSeats(room.white().id(), room.black() == null ? null : room.black().id());
-        }
     }
 
     private record LegacyGame(String roomCode, GameWithSeats gameWithSeats) {}
