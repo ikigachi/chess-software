@@ -80,9 +80,28 @@ class DomainInvariantsTest {
         assertFalse(ready.ownsPiece(white, at("e7")));
         assertFalse(ready.ownsPiece(white, at("e4")));
         assertThrows(IllegalArgumentException.class, () -> ready.ownsPiece(stranger, at("e2")));
-        Room played = ready.move(white, first);
+        Room played = ready.move(new User("white", "Renamed"), first);
         assertDoesNotThrow(() -> played.validateTurn(black));
         assertEquals(Color.White, ready.game().turn());
+    }
+
+    @Test
+    void aMoveRequiresTheAssignedPlayerForTheCurrentTurn() {
+        Game initial = Game.initial("game");
+        GameWithSeats waiting = new GameWithSeats(initial, "white", null);
+        GameWithSeats ready = new GameWithSeats(initial, "white", "black");
+        assertThrows(IllegalArgumentException.class, () -> waiting.move("white", first));
+        assertThrows(IllegalArgumentException.class, () -> ready.move(null, first));
+        assertThrows(IllegalArgumentException.class, () -> ready.move("visitor", first));
+        assertThrows(IllegalArgumentException.class, () -> ready.move("black", first));
+        assertThrows(IllegalArgumentException.class, () -> ready.move("white", new Move(at("e2"), at("e5"))));
+        assertTrue(initial.moves().isEmpty());
+
+        Game played = ready.move("white", first);
+        Move reply = new Move(at("e7"), at("e5"));
+        GameWithSeats next = new GameWithSeats(played, "white", "black");
+        assertThrows(IllegalArgumentException.class, () -> next.move("white", reply));
+        assertEquals(List.of(first, reply), next.move("black", reply).moves());
     }
 
     @Test

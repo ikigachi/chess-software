@@ -26,8 +26,8 @@ public record Room(String code, User white, User black, Game game) {
     }
 
     public Room move(User user, Move move) {
-        validateTurn(user);
-        return new Room(code, white, black, game.move(move));
+        Game moved = GameWithSeats.from(this).move(playerId(user), move);
+        return new Room(code, white, black, moved);
     }
 
     public boolean hasPlayer(User user) {
@@ -36,23 +36,20 @@ public record Room(String code, User white, User black, Game game) {
     }
 
     public void validateTurn(User user) {
-        if (black == null)
-            throw new IllegalArgumentException("Room must have two players before moving");
-        if (colorOf(user) != game.turn())
-            throw new IllegalArgumentException("It is not this user's turn");
+        GameWithSeats.from(this).validateTurn(playerId(user));
     }
 
     public boolean ownsPiece(User user, Square square) {
-        Color color = colorOf(user);
+        Color color = GameWithSeats.colorOf(playerId(user), white.id(), blackId());
         Piece piece = game.pieceAt(square);
         return piece != null && piece.color() == color;
     }
 
-    private Color colorOf(User user) {
-        if (user == null)
-            throw new IllegalArgumentException("User cannot be null");
-        if (white.id().equals(user.id())) return Color.White;
-        if (black != null && black.id().equals(user.id())) return Color.Black;
-        throw new IllegalArgumentException("User does not belong to this room");
+    String blackId() {
+        return playerId(black);
+    }
+
+    private static String playerId(User user) {
+        return user == null ? null : user.id();
     }
 }

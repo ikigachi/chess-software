@@ -12,6 +12,26 @@ public record GameWithSeats(Game game, String whiteId, String blackId) {
     }
 
     public static GameWithSeats from(Room room) {
-        return new GameWithSeats(room.game(), room.white().id(), room.black() == null ? null : room.black().id());
+        return new GameWithSeats(room.game(), room.white().id(), room.blackId());
+    }
+
+    public Game move(String playerId, Move move) {
+        validateTurn(playerId);
+        return game.move(move);
+    }
+
+    void validateTurn(String playerId) {
+        if (blackId == null)
+            throw new IllegalArgumentException("Room must have two players before moving");
+        if (colorOf(playerId, whiteId, blackId) != game.turn())
+            throw new IllegalArgumentException("It is not this user's turn");
+    }
+
+    static Color colorOf(String playerId, String whiteId, String blackId) {
+        if (playerId == null)
+            throw new IllegalArgumentException("User cannot be null");
+        if (whiteId.equals(playerId)) return Color.White;
+        if (playerId.equals(blackId)) return Color.Black;
+        throw new IllegalArgumentException("User does not belong to this room");
     }
 }
