@@ -31,14 +31,17 @@ public final class MatchesHttpServer implements AutoCloseable {
     }
 
     public MatchesHttpServer(int port, GetMatchUseCase matches, InternalMatchCommandsHandler commands,
-                             InternalMatchHistoryHandler history) {
+                             InternalMatchQueriesHandler queries) {
         this.port = port;
         this.matches = Objects.requireNonNull(matches);
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
             config.routes.get("/matches/{code}", this::retrieveMatch);
-            if (history != null) config.routes.get(InternalMatchHistoryHandler.PATH, history::listPlayerMatches);
+            if (queries != null) {
+                config.routes.get(InternalMatchQueriesHandler.HISTORY_PATH, queries::listPlayerMatches);
+                config.routes.get(InternalMatchQueriesHandler.CATALOG_PATH, queries::readRecordedMatch);
+            }
             if (commands != null) {
                 config.routes.post(InternalMatchCommandsHandler.CREATION_PATH, commands::create);
                 if (commands.canEnterMatches()) config.routes.post(InternalMatchCommandsHandler.ENTRY_PATH, commands::enter);

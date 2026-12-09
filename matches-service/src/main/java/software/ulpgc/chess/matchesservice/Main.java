@@ -32,9 +32,9 @@ public final class Main {
             var catalog = new SqliteMatchCatalog(database);
             var handler = commands == null ? null : new InternalMatchCommandsHandler(gatewayToken,
                     new CreateMatchUseCase(creations, commands), new EnterMatchUseCase(commands, catalog));
-            var history = gatewayToken == null ? null : new InternalMatchHistoryHandler(gatewayToken,
-                    new ListPlayerMatchesUseCase(catalog));
-            var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler, history);
+            var queries = gatewayToken == null ? null : new InternalMatchQueriesHandler(gatewayToken,
+                    new ListPlayerMatchesUseCase(catalog), catalog);
+            var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler, queries);
             try {
                 server.start(args.length > 2 ? args[2] : "127.0.0.1");
             } catch (RuntimeException exception) {

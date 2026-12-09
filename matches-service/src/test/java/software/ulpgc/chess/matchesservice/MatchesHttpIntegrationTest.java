@@ -21,7 +21,7 @@ import software.ulpgc.chess.matchesservice.application.usecases.ListPlayerMatche
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameCommands;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.HttpGameReader;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchCommandsHandler;
-import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchHistoryHandler;
+import software.ulpgc.chess.matchesservice.infrastructure.adapters.InternalMatchQueriesHandler;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.MatchesHttpServer;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCatalog;
 import software.ulpgc.chess.matchesservice.infrastructure.adapters.SqliteMatchCreationStore;
@@ -265,8 +265,8 @@ class MatchesHttpIntegrationTest {
         source.close();
         source = null;
         var catalog = new SqliteMatchCatalog(creationDatabasePath());
-        var history = new InternalMatchHistoryHandler(GATEWAY_TOKEN, new ListPlayerMatchesUseCase(catalog));
-        try (var server = new MatchesHttpServer(0, matchQueries(), null, history)) {
+        var queries = new InternalMatchQueriesHandler(GATEWAY_TOKEN, new ListPlayerMatchesUseCase(catalog), catalog);
+        try (var server = new MatchesHttpServer(0, matchQueries(), null, queries)) {
             server.start();
             var path = "/internal/players/alice/matches";
             assertEquals(404, sendHistory(matches.uri().resolve(path), null).statusCode());
@@ -291,6 +291,40 @@ class MatchesHttpIntegrationTest {
             var empty = sendHistory(server.uri().resolve("/internal/players/unknown/matches"), GATEWAY_TOKEN);
             assertEquals(200, empty.statusCode());
             assertEquals("[]", empty.body());
+        }
+    }
+
+    @Test void theTrustedGatewayCanReadTheCatalogByRoomCodeWhileGameServiceIsOffline() throws Exception {
+        Instant createdAt = Instant.parse("2025-01-02T03:04:05Z");
+        recordMatch(original, createdAt);
+        recordMatch(Room.create("WAITING", new User("carol", "Recorded Carol")), createdAt);
+        source.close();
+        source = null;
+        var catalog = new SqliteMatchCatalog(creationDatabasePath());
+        var queries = new InternalMatchQueriesHandler(GATEWAY_TOKEN, new ListPlayerMatchesUseCase(catalog), catalog);
+        try (var server = new MatchesHttpServer(0, matchQueries(), null, queries)) {
+            server.start();
+            URI path = server.uri().resolve("/internal/match-catalog/ABC123");
+            assertEquals(404, sendHistory(matches.uri().resolve(path.getPath()), GATEWAY_TOKEN).statusCode());
+            assertEquals(401, sendHistory(path, null).statusCode());
+            assertEquals(401, sendHistory(path, COORDINATOR_TOKEN).statusCode());
+            assertEquals(400, sendHistory(server.uri().resolve("/internal/match-catalog/abc123"), GATEWAY_TOKEN).statusCode());
+            assertEquals(404, sendHistory(server.uri().resolve("/internal/match-catalog/MISSING"), GATEWAY_TOKEN).statusCode());
+
+            var response = sendHistory(path, GATEWAY_TOKEN);
+            assertEquals(200, response.statusCode());
+            assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+            var match = JsonParser.parseString(response.body()).getAsJsonObject();
+            assertEquals("ABC123", match.get("code").getAsString());
+            assertEquals(GAME_ID, match.get("gameId").getAsString());
+            assertEquals(createdAt.toString(), match.get("createdAt").getAsString());
+            assertEquals(original.white().name(), match.getAsJsonObject("white").get("name").getAsString());
+            assertEquals(original.black().name(), match.getAsJsonObject("black").get("name").getAsString());
+            assertFalse(match.has("moves"));
+
+            var waiting = sendHistory(server.uri().resolve("/internal/match-catalog/WAITING"), GATEWAY_TOKEN);
+            assertEquals(200, waiting.statusCode());
+            assertTrue(JsonParser.parseString(waiting.body()).getAsJsonObject().get("black").isJsonNull());
         }
     }
 
