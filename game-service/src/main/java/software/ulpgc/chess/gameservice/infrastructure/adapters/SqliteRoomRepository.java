@@ -82,6 +82,11 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
     }
 
     private Optional<GameWithSeats> readGameWithSeats(Connection connection, String gameId) throws SQLException {
+        var assignedSeats = readAssignedSeats(connection, gameId);
+        if (assignedSeats.isPresent()) {
+            GameSeats seats = assignedSeats.orElseThrow();
+            return Optional.of(new GameWithSeats(history.readGameById(connection, gameId), seats.whiteId(), seats.blackId()));
+        }
         try (var query = connection.prepareStatement("""
                 SELECT rooms.white_id, rooms.black_id,
                        CASE WHEN games.id IS NULL THEN rooms.code END AS legacy_room_code
@@ -102,13 +107,26 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         }
     }
 
+    private Optional<GameSeats> readAssignedSeats(Connection connection, String gameId) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT white_id, black_id FROM game_seats WHERE game_id = ?")) {
+            query.setString(1, gameId);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                return Optional.of(new GameSeats(rows.getString("white_id"), rows.getString("black_id")));
+            }
+        }
+    }
+
     @Override public void save(Room room) {
         if (room == null) throw new IllegalArgumentException("Room cannot be null");
         try (Connection connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                if (insertInitialRoom(connection, room)) history.registerGame(connection, room.game().id());
-                else updateRoomParticipants(connection, room);
+                if (insertInitialRoom(connection, room)) registerGame(connection, room);
+                else {
+                    updateRoomParticipants(connection, room);
+                    writeGameSeats(connection, room, "UPDATE game_seats SET white_id = ?, black_id = ? WHERE game_id = ?");
+                }
                 history.saveMoves(connection, room.code(), room.game());
                 connection.commit();
             } catch (SQLException exception) {
@@ -125,7 +143,8 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         try (var connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                boolean current = readRoom(connection, expected.code()).filter(expected::equals).isPresent();
+                boolean current = readRoom(connection, expected.code()).filter(expected::equals).isPresent()
+                        && readAssignedSeats(connection, updated.id()).map(GameSeats.from(expected)::equals).orElse(true);
                 if (current) history.saveMoves(connection, expected.code(), updated);
                 connection.commit();
                 return current;
@@ -152,7 +171,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
                     result = readCreatedRoom(connection, creation);
                 } else {
                     if (!inserted) throw new RoomCreationConflictException("The room code or game identifier is already in use.");
-                    history.registerGame(connection, creation.room().game().id());
+                    registerGame(connection, creation.room());
                     saveCreation(connection, creation);
                     result = creation.room();
                 }
@@ -164,6 +183,21 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not create the room.", exception);
+        }
+    }
+
+    private void registerGame(Connection connection, Room room) throws SQLException {
+        history.registerGame(connection, room.game().id());
+        writeGameSeats(connection, room, "INSERT INTO game_seats (white_id, black_id, game_id) VALUES (?, ?, ?)");
+    }
+
+    private void writeGameSeats(Connection connection, Room room, String sql) throws SQLException {
+        GameSeats seats = GameSeats.from(room);
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, seats.whiteId());
+            statement.setString(2, seats.blackId());
+            statement.setString(3, room.game().id());
+            statement.executeUpdate();
         }
     }
 
@@ -256,5 +290,11 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
     @FunctionalInterface
     private interface StoredRead<T> {
         Optional<T> execute(Connection connection) throws SQLException;
+    }
+
+    private record GameSeats(String whiteId, String blackId) {
+        static GameSeats from(Room room) {
+            return new GameSeats(room.white().id(), room.black() == null ? null : room.black().id());
+        }
     }
 }

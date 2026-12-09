@@ -108,7 +108,7 @@ class MatchesHttpIntegrationTest {
     @Test void queriesRecordedParticipantsAndCurrentGameWithoutCreatingSessionsOrWritingStorage() throws Exception {
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
             statement.executeUpdate("UPDATE rooms SET created_at = '2025-03-04 05:06:07' WHERE code = 'ABC123'");
-            for (String table : new String[] {"rooms", "moves", "games", "game_moves"})
+            for (String table : new String[] {"rooms", "moves", "games", "game_moves", "game_seats"})
                 for (String operation : new String[] {"INSERT", "UPDATE", "DELETE"})
                     statement.executeUpdate("CREATE TRIGGER reject_" + table + "_" + operation + " BEFORE " + operation
                             + " ON " + table + " BEGIN SELECT RAISE(ABORT, 'Queries must not write'); END");
@@ -153,13 +153,15 @@ class MatchesHttpIntegrationTest {
         assertTrue(repository.findByCode("WAIT01").orElseThrow().game().moves().isEmpty());
     }
 
-    @Test void readsGameStateByUuidWithoutRequiringDisplayNamesInGameService() throws Exception {
+    @Test void readsGameStateAndAssignedSeatsByUuidIndependentlyOfRoomMetadata() throws Exception {
         var white = new User(original.white().id(), "First Alice");
         var black = new User(original.black().id(), "First Bob");
         new SqliteMatchCatalog(creationDatabasePath()).record(new RecordedMatch(
                 "CATALOG01", GAME_ID, white, black, repository.createdAt(original.code())));
         try (var connection = database.openConnection(); var statement = connection.createStatement()) {
-            assertEquals(1, statement.executeUpdate("UPDATE rooms SET white_name = '', black_name = '' WHERE code = 'ABC123'"));
+            assertEquals(1, statement.executeUpdate("""
+                    UPDATE rooms SET white_id = 'different-player', white_name = '', black_name = '' WHERE code = 'ABC123'
+                    """));
         }
 
         assertTrue(repository.findByCode("CATALOG01").isEmpty());

@@ -111,7 +111,7 @@ class SqliteRoomRepositoryTest {
         }
     }
 
-    @Test void aNewCoordinatedRoomStoresAndReloadsMovesByGameId() throws Exception {
+    @Test void aNewCoordinatedGameStoresMovesAndSeatsByGameId() throws Exception {
         Path database = directory.resolve("rooms.sqlite");
         var repository = repository(database);
         User white = new User("white", "Alice");
@@ -119,6 +119,7 @@ class SqliteRoomRepositoryTest {
         String code = "ROOM01";
         String gameId = "72c62e3d-ba94-4f85-945e-eba1f0a04611";
         Room initial = new CreateRoomOnceUseCase(repository).execute("creation-1", code, white, gameId);
+        assertEquals(GameWithSeats.from(initial), repository.findByGameId(gameId).orElseThrow());
         Room ready = initial.join(black);
         repository.save(ready);
         Room played = new MoveUseCase(repository, repository).execute(ready, white, move("e2e4", null));
@@ -138,6 +139,40 @@ class SqliteRoomRepositoryTest {
             try (var rows = statement.executeQuery("SELECT room_code FROM moves")) {
                 assertFalse(rows.next());
             }
+            assertEquals(1, statement.executeUpdate("UPDATE rooms SET black_id = 'impostor' WHERE code = 'ROOM01'"));
+        }
+
+        assertEquals(GameWithSeats.from(played), reopened.findByGameId(gameId).orElseThrow());
+        Room inconsistent = reopened.findByCode(code).orElseThrow();
+        Game attempt = inconsistent.move(inconsistent.black(), move("e7e5", null)).game();
+        assertFalse(reopened.saveGameIfCurrent(inconsistent, attempt));
+        assertEquals(played.game(), reopened.findByGameId(gameId).orElseThrow().game());
+    }
+
+    @Test void previouslyRegisteredGamesCanStillReadTheirSeatsFromTheRoom() throws Exception {
+        Path database = directory.resolve("rooms.sqlite");
+        var repository = repository(database);
+        User white = new User("white", "Alice");
+        User black = new User("black", "Bob");
+        String gameId = "registered-game";
+        Room played = new Room("ROOM01", white, black, Game.initial(gameId)).move(white, move("e2e4", null));
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    INSERT INTO games (id) VALUES ('registered-game');
+                    INSERT INTO rooms (code, game_id, white_id, white_name, black_id, black_name)
+                    VALUES ('ROOM01', 'registered-game', 'white', 'Alice', 'black', 'Bob');
+                    INSERT INTO game_moves (game_id, ply, origin, destination) VALUES ('registered-game', 1, 'e2', 'e4');
+                    """);
+        }
+
+        assertEquals(GameWithSeats.from(played), repository.findByGameId(gameId).orElseThrow());
+        Room continued = new MoveUseCase(repository, repository).execute(played, black, move("e7e5", null));
+        assertEquals(GameWithSeats.from(continued), repository(database).findByGameId(gameId).orElseThrow());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT game_id FROM game_seats")) {
+            assertFalse(rows.next());
         }
     }
 
@@ -175,11 +210,12 @@ class SqliteRoomRepositoryTest {
                     BEGIN SELECT RAISE(ABORT, 'Test write failure'); END
                     """);
         }
-        Room changed = new Room(saved.code(), new User(white.id(), "Renamed"), black,
+        Room changed = new Room(saved.code(), new User("replacement", "Renamed"), black,
                 saved.move(black, move("e7e5", null)).game());
 
         assertThrows(IllegalStateException.class, () -> repository.save(changed));
         assertEquals(saved, repository(database).findByCode(saved.code()).orElseThrow());
+        assertEquals(GameWithSeats.from(saved), repository.findByGameId(saved.game().id()).orElseThrow());
     }
 
     @Test void rejectsGapsAndMissingFirstMovesWithoutChangingStoredHistory() throws Exception {

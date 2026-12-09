@@ -17,6 +17,13 @@ CREATE TABLE IF NOT EXISTS games (
     id TEXT PRIMARY KEY NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS game_seats (
+    game_id TEXT PRIMARY KEY NOT NULL REFERENCES games(id),
+    white_id TEXT NOT NULL,
+    black_id TEXT,
+    CHECK (black_id IS NULL OR white_id <> black_id)
+);
+
 CREATE TABLE IF NOT EXISTS game_moves (
     game_id TEXT NOT NULL REFERENCES games(id),
     ply INTEGER NOT NULL CHECK (ply > 0),
