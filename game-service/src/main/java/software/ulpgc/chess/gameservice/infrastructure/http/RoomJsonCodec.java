@@ -45,6 +45,11 @@ public final class RoomJsonCodec {
                 readOptionalString(fields, "playerId"), readOptionalString(fields, "name"), gameId);
     }
 
+    public InternalGameCommand parseInternalGameCommand(String json) {
+        JsonObject fields = parseJsonObject(json);
+        return new InternalGameCommand(readOptionalString(fields, "operationKey"), readOptionalString(fields, "whiteId"));
+    }
+
     public RoomEntryRequest parseRoomEntryRequest(String json) {
         JsonObject fields = parseJsonObject(json);
         return new RoomEntryRequest(readOptionalString(fields, "code"), readOptionalString(fields, "name"),
@@ -93,6 +98,7 @@ public final class RoomJsonCodec {
 
     public record CreateRequest(String name, String token, String operationKey, String code) {}
     public record InternalRoomCommand(String operationKey, String code, String playerId, String name, String gameId) {}
+    public record InternalGameCommand(String operationKey, String whiteId) {}
     public record RoomEntryRequest(String code, String name, String token) {}
     public record MoveRequest(String from, String to, String promotion, String token) {
         public Move toMove() {

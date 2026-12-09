@@ -3,37 +3,30 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
-import software.ulpgc.chess.gameservice.application.ports.GameById;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.EnterRoomUseCase;
-import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
+import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Objects;
 
 public final class InternalRoomCommandsHandler {
-    private final byte[] authorization;
+    private final CoordinatorRequests requests;
     private final CreateRoomOnceUseCase create;
     private final RoomJsonCodec codec;
     private final EnterRoomUseCase enter;
     private final RoomCreationTime roomDates;
-    private final GameById games;
 
-    public InternalRoomCommandsHandler(String coordinatorToken, CreateRoomOnceUseCase create, RoomJsonCodec codec,
-                                       EnterRoomUseCase enter, RoomCreationTime roomDates, GameById games) {
-        if (coordinatorToken == null || !coordinatorToken.matches("[A-Za-z0-9_-]{32,128}"))
-            throw new IllegalArgumentException("The coordinator token must contain 32-128 URL-safe characters.");
-        authorization = ("Bearer " + coordinatorToken).getBytes(StandardCharsets.UTF_8);
+    public InternalRoomCommandsHandler(CoordinatorRequests requests, CreateRoomOnceUseCase create, RoomJsonCodec codec,
+                                       EnterRoomUseCase enter, RoomCreationTime roomDates) {
+        this.requests = Objects.requireNonNull(requests);
         this.create = Objects.requireNonNull(create);
         this.codec = Objects.requireNonNull(codec);
         this.enter = enter;
         this.roomDates = Objects.requireNonNull(roomDates);
-        this.games = Objects.requireNonNull(games);
     }
 
     public void create(Context context) throws IOException {
@@ -42,15 +35,14 @@ public final class InternalRoomCommandsHandler {
         if (request.code() == null || !request.code().matches("[A-Z0-9_-]{1,30}"))
             throw new IllegalArgumentException("Use a canonical room code of 1-30 uppercase letters, digits, hyphens or underscores.");
         String gameId = request.gameId();
-        if (gameId != null && !isGameUuid(gameId))
-            throw new IllegalArgumentException("Use a lowercase UUID for gameId.");
+        if (gameId != null) CoordinatorRequests.requireGameUuid(gameId);
         User creator = new User(request.playerId(), request.name());
         try {
             var room = create.execute(request.operationKey(), request.code(), creator, gameId == null ? request.code() : gameId);
             context.header("Location", "/games/" + room.code());
             HttpResponses.json(context, 201, codec.createdRoom(room, roomDates.createdAt(room.code())));
         } catch (RoomCreationConflictException exception) {
-            error(context, 409, exception.getMessage());
+            requests.error(context, 409, exception.getMessage());
         }
     }
 
@@ -66,48 +58,8 @@ public final class InternalRoomCommandsHandler {
         HttpResponses.json(context, 200, codec.recordedMatch(room, createdAt));
     }
 
-    void readGame(Context context) {
-        if (!authorizeCoordinator(context)) return;
-        String gameId = context.pathParam("gameId");
-        if (!isGameUuid(gameId)) throw new IllegalArgumentException("Use a lowercase UUID for gameId.");
-        var game = games.findByGameId(gameId);
-        if (game.isEmpty()) {
-            error(context, 404, "Game not found.");
-            return;
-        }
-        HttpResponses.json(context, 200, codec.internalGame(game.orElseThrow()));
-    }
-
-    private boolean isGameUuid(String gameId) {
-        return gameId.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
-    }
-
-    private boolean authorizeCoordinator(Context context) {
-        String supplied = context.header("Authorization");
-        if (supplied == null || !MessageDigest.isEqual(authorization, supplied.getBytes(StandardCharsets.UTF_8))) {
-            context.header("WWW-Authenticate", "Bearer realm=\"match-coordinator\"");
-            error(context, 401, "Coordinator authentication required.");
-            return false;
-        }
-        return true;
-    }
-
     private RoomJsonCodec.InternalRoomCommand readRoomCommand(Context context) throws IOException {
-        if (!authorizeCoordinator(context)) return null;
-        String contentType = context.header("Content-Type");
-        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            error(context, 415, "Expected application/json.");
-            return null;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            error(context, 413, ApiMessages.REQUEST_TOO_LARGE);
-            return null;
-        }
-        return codec.parseInternalRoomCommand(new String(body, StandardCharsets.UTF_8));
-    }
-
-    private void error(Context context, int status, String message) {
-        HttpResponses.json(context, status, codec.error(message, null));
+        String body = requests.readJson(context);
+        return body == null ? null : codec.parseInternalRoomCommand(body);
     }
 }

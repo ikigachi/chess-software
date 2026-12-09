@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS game_moves (
     PRIMARY KEY (game_id, ply)
 );
 
+CREATE TABLE IF NOT EXISTS game_creations (
+    operation_key TEXT PRIMARY KEY NOT NULL CHECK (length(trim(operation_key)) BETWEEN 1 AND 128),
+    game_id TEXT NOT NULL UNIQUE REFERENCES games(id) DEFERRABLE INITIALLY DEFERRED,
+    white_id TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS moves (
     room_code TEXT NOT NULL REFERENCES rooms(code),
     ply INTEGER NOT NULL CHECK (ply > 0),

@@ -3,31 +3,42 @@ package software.ulpgc.chess.gameservice;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
+import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.http.*;
+import java.nio.file.Path;
 import java.time.Instant;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class InternalRoomCreationHttpTest {
     private static final String TOKEN = "test-coordinator-token-0123456789abcdef";
     private static final String REQUEST = "{\"operationKey\":\"operation-1\",\"code\":\"ROOM01\",\"playerId\":\"white\",\"name\":\"Recorded Alice\"}";
+    private static final String GAME_ID = "81a81d28-ad51-4e98-b2be-44246e347501";
+    private static final String GAME_REQUEST = """
+            {"operationKey":"game-operation","whiteId":"white"}
+            """;
     private static final Instant CREATED_AT = Instant.parse("2025-03-04T05:06:07Z");
+    @TempDir Path directory;
     private final InMemoryRoomRepository repository = new InMemoryRoomRepository();
+    private SqliteDatabase database;
     private HttpClient client;
     private GameHttpServer server;
 
     @BeforeEach void start() {
+        database = new SqliteDatabase(directory.resolve("rooms.sqlite"));
+        database.initialize();
         client = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
         start(repository, true);
     }
@@ -47,8 +58,11 @@ class InternalRoomCreationHttpTest {
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(credential -> new User("visitor", "Guest"),
                 (credential, name) -> new User("visitor", name)), sessions, codec);
         var browserAccounts = new BrowserAccountApiHandler(access, sessions);
+        var coordinator = new CoordinatorRequests(TOKEN, codec);
         server = enabled ? new GameHttpServer(0, rooms, games, profiles, browserAccounts,
-                new InternalRoomCommandsHandler(TOKEN, createOnce, codec, null, code -> CREATED_AT, id -> Optional.empty()))
+                new InternalRoomCommandsHandler(coordinator, createOnce, codec, null, code -> CREATED_AT),
+                new InternalGameCommandsHandler(coordinator, codec, new SqliteRoomRepository(database),
+                        new SqliteGameCreationStore(database)), null)
                 : new GameHttpServer(0, rooms, games, profiles, browserAccounts);
         server.start();
     }
@@ -178,10 +192,67 @@ class InternalRoomCreationHttpTest {
     }
 
     @Test void invalidCoordinatorConfigurationCannotEnableTheHandler() {
-        var create = new CreateRoomOnceUseCase(repository);
         for (String token : new String[]{null, "", "short", "x".repeat(129), " ".repeat(32)})
-            assertThrows(IllegalArgumentException.class, () -> new InternalRoomCommandsHandler(
-                    token, create, new RoomJsonCodec(), null, code -> CREATED_AT, id -> Optional.empty()));
+            assertThrows(IllegalArgumentException.class, () -> new CoordinatorRequests(token, new RoomJsonCodec()));
+    }
+
+    @Test void createsAndRetriesAGameWithoutRoomMetadata() throws Exception {
+        String path = "/internal/games/" + GAME_ID;
+        assertEquals(401, putGame(GAME_ID, GAME_REQUEST, null).statusCode());
+        assertEquals(400, putGame(GAME_ID, "{\"whiteId\":\"white\"}", TOKEN).statusCode());
+        assertEquals(400, putGame("ROOM01", GAME_REQUEST, TOKEN).statusCode());
+        var saved = new SqliteRoomRepository(database);
+        assertTrue(saved.findByGameId(GAME_ID).isEmpty());
+
+        var created = putGame(GAME_ID, GAME_REQUEST, TOKEN);
+        assertEquals(201, created.statusCode());
+        assertEquals(path, created.headers().firstValue("Location").orElseThrow());
+        assertTrue(created.headers().allValues("Set-Cookie").isEmpty());
+        var expected = new GameWithSeats(Game.initial(GAME_ID), "white", null);
+        var json = new RoomJsonCodec().internalGame(expected);
+        assertEquals(JsonParser.parseString(json), JsonParser.parseString(created.body()));
+        assertThrows(RoomCreationConflictException.class, () -> new CreateRoomOnceUseCase(saved)
+                .execute("room-operation", "ROOM01", new User("white", "Recorded Alice"), GAME_ID));
+        try (var connection = database.openConnection(); var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT code FROM rooms")) {
+            assertFalse(rows.next());
+        }
+
+        start(repository, true);
+        var read = client.send(HttpRequest.newBuilder(server.uri().resolve(path))
+                .header("Authorization", "Bearer " + TOKEN).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, read.statusCode());
+        assertEquals(created.body(), read.body());
+        var retry = putGame(GAME_ID, GAME_REQUEST, TOKEN);
+        assertEquals(201, retry.statusCode());
+        assertEquals(created.body(), retry.body());
+        assertEquals(409, putGame(GAME_ID, GAME_REQUEST.replace("game-operation", "another-key"), TOKEN).statusCode());
+        assertEquals(409, putGame(GAME_ID, GAME_REQUEST.replace("\"white\"", "\"visitor\""), TOKEN).statusCode());
+        assertEquals(409, putGame("edcd716e-7627-4e98-9ba9-cc180acfddcd", GAME_REQUEST, TOKEN).statusCode());
+        assertEquals(expected, saved.findByGameId(GAME_ID).orElseThrow());
+    }
+
+    @Test void failedSeatInsertRollsBackGameCreationAndAllowsRetry() throws Exception {
+        try (var connection = database.openConnection(); var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TRIGGER reject_game_seat BEFORE INSERT ON game_seats
+                    BEGIN SELECT RAISE(ABORT, 'Test seat write failure'); END
+                    """);
+        }
+        assertEquals(503, putGame(GAME_ID, GAME_REQUEST, TOKEN).statusCode());
+        assertTrue(new SqliteRoomRepository(database).findByGameId(GAME_ID).isEmpty());
+        try (var connection = database.openConnection(); var statement = connection.createStatement()) {
+            statement.executeUpdate("DROP TRIGGER reject_game_seat");
+        }
+        assertEquals(201, putGame(GAME_ID, GAME_REQUEST, TOKEN).statusCode());
+        assertEquals(201, putGame(GAME_ID, GAME_REQUEST, TOKEN).statusCode());
+    }
+
+    private HttpResponse<String> putGame(String gameId, String body, String token) throws Exception {
+        var request = HttpRequest.newBuilder(server.uri().resolve("/internal/games/" + gameId))
+                .header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonObject state() throws Exception {

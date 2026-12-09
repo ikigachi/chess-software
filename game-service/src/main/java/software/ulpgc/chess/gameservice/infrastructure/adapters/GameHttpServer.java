@@ -24,16 +24,12 @@ public final class GameHttpServer implements AutoCloseable {
 
     public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
                           BrowserAccountApiHandler accounts) {
-        this(port, rooms, games, profiles, accounts, null);
+        this(port, rooms, games, profiles, accounts, null, null, null);
     }
 
     public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
-                          BrowserAccountApiHandler accounts, InternalRoomCommandsHandler commands) {
-        this(port, rooms, games, profiles, accounts, commands, null);
-    }
-
-    public GameHttpServer(int port, RoomApiHandler rooms, GameApiHandler games, PlayerProfileApiHandler profiles,
-                          BrowserAccountApiHandler accounts, InternalRoomCommandsHandler commands, MatchHistoryApiHandler history) {
+                          BrowserAccountApiHandler accounts, InternalRoomCommandsHandler roomCommands,
+                          InternalGameCommandsHandler gameCommands, MatchHistoryApiHandler history) {
         Objects.requireNonNull(rooms);
         Objects.requireNonNull(games);
         Objects.requireNonNull(profiles);
@@ -64,10 +60,13 @@ public final class GameHttpServer implements AutoCloseable {
             config.routes.post(ROOM_ENTRY_PATH, context -> rooms.enterRoom(context, roomLock));
             config.routes.delete(ROOM_VIEW_PATH, rooms::stopViewingRoom);
             if (history != null) config.routes.get(MATCH_HISTORY_PATH, context -> history.listCurrentPlayerMatches(context, roomLock));
-            if (commands != null) {
-                config.routes.post("/internal/rooms", commands::create);
-                if (commands.canEnterRooms()) config.routes.post(INTERNAL_ROOM_ENTRY_PATH, commands::enter);
-                config.routes.get(INTERNAL_GAME_PATH, commands::readGame);
+            if (roomCommands != null) {
+                config.routes.post("/internal/rooms", roomCommands::create);
+                if (roomCommands.canEnterRooms()) config.routes.post(INTERNAL_ROOM_ENTRY_PATH, roomCommands::enter);
+            }
+            if (gameCommands != null) {
+                config.routes.get(INTERNAL_GAME_PATH, gameCommands::read);
+                config.routes.put(INTERNAL_GAME_PATH, gameCommands::create);
             }
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));
@@ -80,6 +79,7 @@ public final class GameHttpServer implements AutoCloseable {
                 if (context.path().equals("/api/accounts/current") || context.path().equals(ROOM_VIEW_PATH)) allowed = "DELETE";
                 if (context.path().equals("/internal/rooms") || context.path().equals(INTERNAL_ROOM_ENTRY_PATH)
                         || context.path().equals(ROOM_ENTRY_PATH)) allowed = "POST";
+                if (gameCommands != null && context.path().startsWith("/internal/games/")) allowed = "GET, PUT";
                 context.header("Allow", allowed);
                 games.error(context, 405, ApiMessages.METHOD_NOT_ALLOWED);
             });

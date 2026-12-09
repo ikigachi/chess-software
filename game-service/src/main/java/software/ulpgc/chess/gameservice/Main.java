@@ -2,6 +2,7 @@ package software.ulpgc.chess.gameservice;
 
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.application.usecases.*;
+import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 
 import java.nio.file.Path;
@@ -40,15 +41,18 @@ public class Main {
             RoomApiHandler api = new RoomApiHandler(get, enter, sessions, codec, matches);
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);
-            var internalCreation = coordinatorToken == null ? null
-                    : new InternalRoomCommandsHandler(coordinatorToken, createOnce, codec, enter, repository, repository);
+            var coordinator = coordinatorToken == null ? null : new CoordinatorRequests(coordinatorToken, codec);
+            var roomCommands = coordinator == null ? null
+                    : new InternalRoomCommandsHandler(coordinator, createOnce, codec, enter, repository);
+            var gameCommands = coordinator == null ? null
+                    : new InternalGameCommandsHandler(coordinator, codec, repository, new SqliteGameCreationStore(database));
             var history = matches == null ? null : new MatchHistoryApiHandler(matches, sessions, codec);
             String stockfishPath = System.getenv("REGALIA_STOCKFISH_PATH");
             var duels = stockfishPath == null || stockfishPath.isBlank() ? null
                     : new StockfishDuelUseCases(repository, repository, new StockfishEngine(Path.of(stockfishPath)));
             GameHttpServer server = new GameHttpServer(port, api,
                     new GameApiHandler(create, createOnce, get, move, sessions, codec, matches, duels), profiles,
-                    new BrowserAccountApiHandler(accountAccess, sessions), internalCreation, history);
+                    new BrowserAccountApiHandler(accountAccess, sessions), roomCommands, gameCommands, history);
             try {
                 server.start(args.length > 3 ? args[3] : "127.0.0.1");
             } catch (Exception exception) {

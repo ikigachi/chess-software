@@ -244,10 +244,12 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         try (PreparedStatement insert = connection.prepareStatement("""
                 INSERT INTO rooms (code, game_id, white_id, white_name, black_id, black_name)
                 SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM rooms WHERE game_id = ?)
+                AND NOT EXISTS (SELECT 1 FROM games WHERE id = ?)
                 ON CONFLICT(code) DO NOTHING
                 """)) {
             bindRoom(insert, room);
             insert.setString(7, room.game().id());
+            insert.setString(8, room.game().id());
             return insert.executeUpdate() == 1;
         }
     }

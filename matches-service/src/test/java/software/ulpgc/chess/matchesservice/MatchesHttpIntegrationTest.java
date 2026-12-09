@@ -10,6 +10,7 @@ import software.ulpgc.chess.gameservice.application.ports.AccountAuthentication;
 import software.ulpgc.chess.gameservice.application.ports.AccountRegistration;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
+import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 import software.ulpgc.chess.matchesservice.application.domain.model.MatchCreation;
 import software.ulpgc.chess.matchesservice.application.ports.GameCreator;
@@ -85,8 +86,10 @@ class MatchesHttpIntegrationTest {
         var handler = new GameApiHandler(create, createOnce, get, move, sessions, codec);
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
                 credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);
+        var coordinator = new CoordinatorRequests(COORDINATOR_TOKEN, codec);
         source = new GameHttpServer(0, rooms, handler, profiles, new BrowserAccountApiHandler(access, sessions),
-                new InternalRoomCommandsHandler(COORDINATOR_TOKEN, createOnce, codec, enter, repository, repository));
+                new InternalRoomCommandsHandler(coordinator, createOnce, codec, enter, repository),
+                new InternalGameCommandsHandler(coordinator, codec, repository, new SqliteGameCreationStore(database)), null);
         source.start();
         games = new HttpGameReader(source.uri(), COORDINATOR_TOKEN);
         matches = new MatchesHttpServer(0, matchQueries());
