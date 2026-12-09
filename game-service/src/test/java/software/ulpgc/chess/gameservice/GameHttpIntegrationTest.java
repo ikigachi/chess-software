@@ -82,7 +82,7 @@ class GameHttpIntegrationTest {
         var duels = engine == null ? null : new StockfishDuelUseCases(repository, repository, engine);
         server = new GameHttpServer(0, api,
                 new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), rooms,
-                        new MoveUseCase(repository, repository), sessions, new RoomJsonCodec(), matches, duels),
+                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches, duels),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerIdentity, playerIdentity), sessions, new RoomJsonCodec()),
                 new BrowserAccountApiHandler(accountAccess, sessions));
         server.start();

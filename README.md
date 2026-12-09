@@ -639,7 +639,9 @@ receives `503` and can repeat the join as the same player to finish recording it
 
 Room creation uses `RoomRepository` or `RoomCreationStore`. Taking the Black seat uses `BlackSeatWriter` to update the room
 and game assignments in one transaction. `GameHistoryWriter` saves turns from the expected game and its assigned player IDs.
-Both human games and Stockfish duels check the moving player's ID against the seat for the current turn before applying chess rules.
+Both turn flows receive the current game and assigned player IDs. They check the moving player's ID
+against the seat for the current turn before applying chess rules. The HTTP adapter looks up the
+room code and includes the recorded player names alongside the updated game in the response.
 For games with a `game_seats` row, SQLite checks the player IDs and current position by game identifier
 within the transaction that writes the moves. For games without a `game_seats` row, SQLite looks up the
 stored room by game identifier to check the seats and find the existing history.

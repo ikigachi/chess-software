@@ -41,7 +41,7 @@ class RoomUseCasesTest {
     private final CreateRoomUseCase create = new CreateRoomUseCase(repository);
     private final GetRoomUseCase get = new GetRoomUseCase(repository);
     private final JoinRoomUseCase join = new JoinRoomUseCase(repository, repository);
-    private final MoveUseCase move = new MoveUseCase(repository, repository);
+    private final MoveUseCase move = new MoveUseCase(repository);
     private final User white = new User("white", "Ana");
     private final User black = new User("black", "Luis");
     private final Move first = new Move(at("e2"), at("e4"));
@@ -52,15 +52,15 @@ class RoomUseCasesTest {
         Room waiting = create.execute("room-1", white);
         assertSame(waiting, get.execute("room-1"));
         Room ready = join.execute("room-1", black);
-        Room afterWhite = move.execute("room-1", white, first);
-        Room afterBlack = move.execute("room-1", black, second);
+        Game afterWhite = move.execute(GameWithSeats.from(ready), white.id(), first);
+        Game afterBlack = move.execute(GameWithSeats.from(get.execute("room-1")), black.id(), second);
 
-        assertEquals(afterBlack, get.execute("room-1"));
-        assertEquals(List.of(first, second), afterBlack.game().moves());
-        assertEquals(Color.White, afterBlack.game().turn());
+        assertEquals(new Room(ready.code(), white, black, afterBlack), get.execute("room-1"));
+        assertEquals(List.of(first, second), afterBlack.moves());
+        assertEquals(Color.White, afterBlack.turn());
         assertNull(waiting.black());
         assertTrue(ready.game().moves().isEmpty());
-        assertEquals(List.of(first), afterWhite.game().moves());
+        assertEquals(List.of(first), afterWhite.moves());
     }
 
     @Test
@@ -75,7 +75,6 @@ class RoomUseCasesTest {
     void missingRoomsFailWithoutBeingCreated() {
         assertThrows(IllegalArgumentException.class, () -> get.execute("missing"));
         assertThrows(IllegalArgumentException.class, () -> join.execute("missing", black));
-        assertThrows(IllegalArgumentException.class, () -> move.execute("missing", white, first));
         assertTrue(repository.findByCode("missing").isEmpty());
     }
 
@@ -94,7 +93,7 @@ class RoomUseCasesTest {
     @Test
     void movingBeforeSecondPlayerJoinsDoesNotChangeStoredRoom() {
         Room waiting = create.execute("room-1", white);
-        assertThrows(IllegalArgumentException.class, () -> move.execute("room-1", white, first));
+        assertThrows(IllegalArgumentException.class, () -> move.execute(GameWithSeats.from(waiting), white.id(), first));
         assertSame(waiting, get.execute("room-1"));
     }
 
@@ -102,17 +101,18 @@ class RoomUseCasesTest {
     void failedMovesDoNotChangeStoredStateOrHistory() {
         create.execute("room-1", white);
         Room ready = join.execute("room-1", black);
-        assertThrows(IllegalArgumentException.class, () -> move.execute("room-1", black, second));
+        var expected = GameWithSeats.from(ready);
+        assertThrows(IllegalArgumentException.class, () -> move.execute(expected, black.id(), second));
+        assertThrows(IllegalArgumentException.class, () -> move.execute(expected, "outsider", first));
         assertThrows(IllegalArgumentException.class,
-                () -> move.execute("room-1", new User("outsider", "Eva"), first));
+                () -> move.execute(expected, white.id(), new Move(at("a3"), at("a4"))));
         assertThrows(IllegalArgumentException.class,
-                () -> move.execute("room-1", white, new Move(at("a3"), at("a4"))));
-        assertThrows(IllegalArgumentException.class,
-                () -> move.execute("room-1", white, new Move(at("a1"), at("a2"))));
+                () -> move.execute(expected, white.id(), new Move(at("a1"), at("a2"))));
         assertEquals(ready, get.execute("room-1"));
-        Room afterWhite = move.execute("room-1", white, first);
-        assertThrows(IllegalArgumentException.class, () -> move.execute("room-1", white, first));
-        assertEquals(afterWhite, get.execute("room-1"));
+        Game afterWhite = move.execute(expected, white.id(), first);
+        var next = GameWithSeats.from(get.execute("room-1"));
+        assertThrows(IllegalArgumentException.class, () -> move.execute(next, white.id(), first));
+        assertEquals(new Room(ready.code(), white, black, afterWhite), get.execute("room-1"));
         assertEquals(List.of(first), get.execute("room-1").game().moves());
     }
 
@@ -124,8 +124,9 @@ class RoomUseCasesTest {
         create.execute("room-1", white);
         Room ready = join.execute("room-1", black);
         assertThrows(IllegalArgumentException.class, () -> join.execute("room-1", null));
-        assertThrows(IllegalArgumentException.class, () -> move.execute("room-1", null, first));
-        assertThrows(IllegalArgumentException.class, () -> move.execute("room-1", white, null));
+        var expected = GameWithSeats.from(ready);
+        assertThrows(IllegalArgumentException.class, () -> move.execute(expected, null, first));
+        assertThrows(IllegalArgumentException.class, () -> move.execute(expected, white.id(), null));
         assertEquals(ready, get.execute("room-1"));
     }
 
@@ -155,15 +156,16 @@ class RoomUseCasesTest {
     void useCasesAcceptAnotherRepositoryWithoutChanges() {
         SingleRoomRepository replacement = new SingleRoomRepository();
         new CreateRoomUseCase(replacement).execute("room-1", white);
-        new JoinRoomUseCase(replacement, replacement).execute("room-1", black);
-        new MoveUseCase(replacement, replacement).execute("room-1", white, first);
+        Room ready = new JoinRoomUseCase(replacement, replacement).execute("room-1", black);
+        var play = new MoveUseCase(replacement);
+        play.execute(GameWithSeats.from(ready), white.id(), first);
         Room stored = new GetRoomUseCase(replacement).execute("room-1");
         assertEquals(List.of(first), stored.game().moves());
         assertEquals(1, replacement.saves);
         assertEquals(1, replacement.seatSaves);
         assertEquals(1, replacement.gameSaves);
         assertThrows(IllegalArgumentException.class,
-                () -> new MoveUseCase(replacement, replacement).execute("room-1", white, first));
+                () -> play.execute(GameWithSeats.from(stored), white.id(), first));
         assertEquals(1, replacement.saves);
         assertEquals(1, replacement.seatSaves);
         assertEquals(1, replacement.gameSaves);
@@ -181,7 +183,8 @@ class RoomUseCasesTest {
         assertEquals(black, ready.black());
         assertEquals(1, replacement.saves);
         assertEquals(1, replacement.seatSaves);
-        Room moved = new MoveUseCase(replacement, replacement).execute("room-1", white, first);
+        Game updated = new MoveUseCase(replacement).execute(GameWithSeats.from(ready), white.id(), first);
+        Room moved = new Room(ready.code(), white, black, updated);
         assertEquals(moved, enter.execute("room-1", white));
         assertEquals(moved, enter.execute("room-1", new User(black.id(), "Alias")));
         assertEquals(List.of(first), moved.game().moves());

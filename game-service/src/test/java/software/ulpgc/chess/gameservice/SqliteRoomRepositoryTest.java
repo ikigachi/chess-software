@@ -88,9 +88,12 @@ class SqliteRoomRepositoryTest {
         assertEquals("stored-game-2", second.game().id());
         assertEquals(List.of(move("e2e4", null)), first.game().moves());
         assertEquals(List.of(move("d2d4", null)), second.game().moves());
-        var play = new MoveUseCase(repository, repository);
-        Room continued = play.execute(first, first.black(), move("e7e5", null));
-        assertThrows(MoveUseCase.PositionChanged.class, () -> play.execute(first, first.black(), move("d7d5", null)));
+        var play = new MoveUseCase(repository);
+        var expected = GameWithSeats.from(first);
+        Game updated = play.execute(expected, first.black().id(), move("e7e5", null));
+        assertThrows(MoveUseCase.PositionChanged.class,
+                () -> play.execute(expected, first.black().id(), move("d7d5", null)));
+        Room continued = new Room(first.code(), first.white(), first.black(), updated);
 
         var reopened = repository(database);
         assertEquals(continued, reopened.findByCode(first.code()).orElseThrow());
@@ -123,7 +126,8 @@ class SqliteRoomRepositoryTest {
         assertEquals(GameWithSeats.from(initial), repository.findByGameId(gameId).orElseThrow());
         Room ready = initial.join(black);
         repository.save(ready);
-        Room played = new MoveUseCase(repository, repository).execute(ready, white, move("e2e4", null));
+        Game updated = new MoveUseCase(repository).execute(GameWithSeats.from(ready), white.id(), move("e2e4", null));
+        Room played = new Room(code, white, black, updated);
         var reopened = repository(database);
         assertEquals(GameWithSeats.from(played), reopened.findByGameId(gameId).orElseThrow());
         assertEquals(played, reopened.findByCode(code).orElseThrow());
@@ -167,9 +171,11 @@ class SqliteRoomRepositoryTest {
                     """);
         }
 
-        assertEquals(GameWithSeats.from(played), repository.findByGameId(gameId).orElseThrow());
-        Room continued = new MoveUseCase(repository, repository).execute(played, black, move("e7e5", null));
-        assertEquals(GameWithSeats.from(continued), repository(database).findByGameId(gameId).orElseThrow());
+        var expected = repository.findByGameId(gameId).orElseThrow();
+        assertEquals(GameWithSeats.from(played), expected);
+        Game updated = new MoveUseCase(repository).execute(expected, black.id(), move("e7e5", null));
+        assertEquals(new GameWithSeats(updated, white.id(), black.id()),
+                repository(database).findByGameId(gameId).orElseThrow());
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
              var statement = connection.createStatement();
              var rows = statement.executeQuery("SELECT game_id FROM game_seats")) {

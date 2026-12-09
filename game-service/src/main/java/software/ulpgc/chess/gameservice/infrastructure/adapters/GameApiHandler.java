@@ -148,6 +148,7 @@ public final class GameApiHandler {
         BrowserSessions.Session session;
         User player;
         Room room;
+        GameWithSeats expected;
         Move requestedMove;
         synchronized (roomLock) {
             session = sessions.getOrCreateSession(context);
@@ -163,13 +164,13 @@ public final class GameApiHandler {
                 error(context, 404, "Game not found.");
                 return;
             }
+            expected = GameWithSeats.from(room);
             if (!StockfishDuelUseCases.isStockfishDuel(room)) {
-                HttpResponses.json(context, 200, codec.game(move.execute(room, player, requestedMove)));
+                respondWithTurn(context, room, move.execute(expected, player.id(), requestedMove));
                 return;
             }
         }
         if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
-        GameWithSeats expected = GameWithSeats.from(room);
         Game updated = duels.prepareTurn(expected, player.id(), requestedMove);
         synchronized (roomLock) {
             sessions.verifyActivePlayer(context, session, request.token(), player);
@@ -177,8 +178,12 @@ public final class GameApiHandler {
                 error(context, 409, "The game has changed. Reload the board before moving.");
                 return;
             }
-            HttpResponses.json(context, 200, codec.game(new Room(room.code(), room.white(), room.black(), updated)));
+            respondWithTurn(context, room, updated);
         }
+    }
+
+    private void respondWithTurn(Context context, Room room, Game updated) {
+        HttpResponses.json(context, 200, codec.game(new Room(room.code(), room.white(), room.black(), updated)));
     }
 
     private String normalizeCreationCode(String code) {

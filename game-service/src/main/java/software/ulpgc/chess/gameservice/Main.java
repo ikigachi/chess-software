@@ -17,7 +17,7 @@ public class Main {
         EnterRoomUseCase enter = new EnterRoomUseCase(get, new JoinRoomUseCase(repository, repository));
         RoomJsonCodec codec = new RoomJsonCodec();
         CreateRoomUseCase create = new CreateRoomUseCase(repository);
-        MoveUseCase move = new MoveUseCase(repository, repository);
+        MoveUseCase move = new MoveUseCase(repository);
         String coordinatorToken = System.getenv("REGALIA_MATCHES_TOKEN");
         String gatewayToken = System.getenv("REGALIA_GAME_GATEWAY_TOKEN");
         String matchesOrigin = System.getenv("REGALIA_MATCHES_ORIGIN");
