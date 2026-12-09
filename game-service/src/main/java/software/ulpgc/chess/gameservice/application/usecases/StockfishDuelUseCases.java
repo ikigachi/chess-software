@@ -1,5 +1,6 @@
 package software.ulpgc.chess.gameservice.application.usecases;
 
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
@@ -58,6 +59,6 @@ public final class StockfishDuelUseCases {
     }
 
     public boolean saveTurnIfCurrent(Room expected, Room updated) {
-        return history.saveGameIfCurrent(expected, updated.game());
+        return history.saveGameIfCurrent(GameWithSeats.from(expected), updated.game());
     }
 }

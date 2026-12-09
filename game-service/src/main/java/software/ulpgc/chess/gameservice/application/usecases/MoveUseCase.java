@@ -1,5 +1,6 @@
 package software.ulpgc.chess.gameservice.application.usecases;
 
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
@@ -25,7 +26,7 @@ public class MoveUseCase {
 
     public Room execute(Room room, User user, Move move) {
         Room moved = room.move(user, move);
-        if (!history.saveGameIfCurrent(room, moved.game())) throw new PositionChanged();
+        if (!history.saveGameIfCurrent(GameWithSeats.from(room), moved.game())) throw new PositionChanged();
         return moved;
     }
 

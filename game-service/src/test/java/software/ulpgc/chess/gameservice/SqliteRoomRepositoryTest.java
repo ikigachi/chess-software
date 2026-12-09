@@ -146,7 +146,7 @@ class SqliteRoomRepositoryTest {
         assertEquals(GameWithSeats.from(played), reopened.findByGameId(gameId).orElseThrow());
         Room inconsistent = reopened.findByCode(code).orElseThrow();
         Game attempt = inconsistent.move(inconsistent.black(), move("e7e5", null)).game();
-        assertFalse(reopened.saveGameIfCurrent(inconsistent, attempt));
+        assertFalse(reopened.saveGameIfCurrent(GameWithSeats.from(inconsistent), attempt));
         assertEquals(played.game(), reopened.findByGameId(gameId).orElseThrow().game());
     }
 
@@ -186,10 +186,10 @@ class SqliteRoomRepositoryTest {
         Room stored = new Room("ROOM01", white, black, Game.initial(gameId));
         repository.save(stored);
 
-        Room catalogSnapshot = new Room("OTHER-CODE", new User(white.id(), "Another name"), black, stored.game());
-        Game advanced = stored.move(white, move("e2e4", null)).game();
-        assertTrue(repository.saveGameIfCurrent(catalogSnapshot, advanced));
-        assertFalse(repository.saveGameIfCurrent(catalogSnapshot, stored.move(white, move("d2d4", null)).game()));
+        var expected = new GameWithSeats(Game.initial(gameId), white.id(), black.id());
+        Game advanced = expected.move(white.id(), move("e2e4", null));
+        assertTrue(repository.saveGameIfCurrent(expected, advanced));
+        assertFalse(repository.saveGameIfCurrent(expected, expected.move(white.id(), move("d2d4", null))));
 
         var reopened = repository(database);
         assertEquals(advanced, reopened.findByGameId(gameId).orElseThrow().game());
@@ -243,7 +243,7 @@ class SqliteRoomRepositoryTest {
         }
         Game advanced = saved.move(black, move("e7e5", null)).move(white, move("g1f3", null)).game();
 
-        assertThrows(IllegalStateException.class, () -> repository.saveGameIfCurrent(saved, advanced));
+        assertThrows(IllegalStateException.class, () -> repository.saveGameIfCurrent(GameWithSeats.from(saved), advanced));
         assertEquals(saved, repository(database).findByCode(saved.code()).orElseThrow());
     }
 

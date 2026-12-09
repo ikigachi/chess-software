@@ -45,12 +45,12 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
         return true;
     }
 
-    @Override public synchronized boolean saveGameIfCurrent(Room expected, Game updated) {
+    @Override public synchronized boolean saveGameIfCurrent(GameWithSeats expected, Game updated) {
         if (!expected.game().id().equals(updated.id())) throw new IllegalArgumentException("The game identifier cannot change.");
         var savedRoom = roomByGameId(updated.id());
         if (savedRoom.isEmpty()) return false;
         Room stored = savedRoom.orElseThrow();
-        if (!GameWithSeats.from(expected).equals(GameWithSeats.from(stored))) return false;
+        if (!expected.equals(GameWithSeats.from(stored))) return false;
         rooms.put(stored.code(), new Room(stored.code(), stored.white(), stored.black(), updated));
         return true;
     }

@@ -3,6 +3,7 @@ package software.ulpgc.chess.gameservice;
 import org.junit.jupiter.api.Test;
 import software.ulpgc.chess.application.domain.model.Color;
 import software.ulpgc.chess.application.domain.model.Game;
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
@@ -228,8 +229,8 @@ class RoomUseCasesTest {
             return true;
         }
 
-        @Override public boolean saveGameIfCurrent(Room expected, Game updated) {
-            if (!expected.equals(room)) return false;
+        @Override public boolean saveGameIfCurrent(GameWithSeats expected, Game updated) {
+            if (room == null || !expected.equals(GameWithSeats.from(room))) return false;
             room = new Room(room.code(), room.white(), room.black(), updated);
             gameSaves++;
             return true;
