@@ -774,7 +774,9 @@ Submit moves through `PUT /games/{id}` as in a two-player game. A successful
 response includes both the player's move and Stockfish's reply. If the player
 ends the game, only the finishing move is recorded. A failed engine search
 returns `503` and leaves the saved board and history ready for a retry. The
-duel and its moves are stored in the game-service database.
+duel and its moves are stored in the game-service database. Preparing the turn
+uses the game state and the assigned player IDs. The HTTP response includes
+the room code and recorded player names.
 
 The adapter passes a recorded game's moves to Stockfish over UCI and checks the suggested move against Regalia's chess rules. The check against a real engine requires the path to a local [Stockfish executable](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19). In PowerShell, run:
 

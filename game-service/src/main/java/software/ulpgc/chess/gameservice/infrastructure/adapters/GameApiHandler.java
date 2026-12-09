@@ -1,6 +1,8 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import io.javalin.http.Context;
+import software.ulpgc.chess.application.domain.model.Game;
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
@@ -167,14 +169,15 @@ public final class GameApiHandler {
             }
         }
         if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
-        Room updated = duels.prepareTurn(room, player, requestedMove);
+        GameWithSeats expected = GameWithSeats.from(room);
+        Game updated = duels.prepareTurn(expected, player.id(), requestedMove);
         synchronized (roomLock) {
             sessions.verifyActivePlayer(context, session, request.token(), player);
-            if (!duels.saveTurnIfCurrent(room, updated)) {
+            if (!duels.saveTurnIfCurrent(expected, updated)) {
                 error(context, 409, "The game has changed. Reload the board before moving.");
                 return;
             }
-            HttpResponses.json(context, 200, codec.game(updated));
+            HttpResponses.json(context, 200, codec.game(new Room(room.code(), room.white(), room.black(), updated)));
         }
     }
 

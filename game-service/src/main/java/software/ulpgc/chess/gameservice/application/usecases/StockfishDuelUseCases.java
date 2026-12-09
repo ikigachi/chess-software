@@ -1,5 +1,6 @@
 package software.ulpgc.chess.gameservice.application.usecases;
 
+import software.ulpgc.chess.application.domain.model.Game;
 import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
@@ -42,23 +43,23 @@ public final class StockfishDuelUseCases {
         return room;
     }
 
-    public Room prepareTurn(Room room, User player, Move move) {
-        if (!isStockfishDuel(room) || !room.white().id().equals(player.id()))
+    public Game prepareTurn(GameWithSeats expected, String playerId, Move move) {
+        if (!STOCKFISH.id().equals(expected.blackId()) || !expected.whiteId().equals(playerId))
             throw new IllegalArgumentException("Only White can play this duel.");
-        Room afterPlayerMove = room.move(player, move);
-        var state = afterPlayerMove.game().state();
+        Game afterPlayerMove = expected.move(playerId, move);
+        var state = afterPlayerMove.state();
         if (state.isCheckmate() || state.isStalemate()) return afterPlayerMove;
         if (!search.tryAcquire()) throw new IllegalStateException("Stockfish is busy.");
         try {
-            Move reply = engine.suggestMove(afterPlayerMove.game())
+            Move reply = engine.suggestMove(afterPlayerMove)
                     .orElseThrow(() -> new IllegalStateException("Stockfish did not return a move."));
-            return afterPlayerMove.move(STOCKFISH, reply);
+            return new GameWithSeats(afterPlayerMove, expected.whiteId(), expected.blackId()).move(STOCKFISH.id(), reply);
         } finally {
             search.release();
         }
     }
 
-    public boolean saveTurnIfCurrent(Room expected, Room updated) {
-        return history.saveGameIfCurrent(GameWithSeats.from(expected), updated.game());
+    public boolean saveTurnIfCurrent(GameWithSeats expected, Game updated) {
+        return history.saveGameIfCurrent(expected, updated);
     }
 }

@@ -165,7 +165,15 @@ class GameHttpIntegrationTest {
         assertNull(enginePosition.get());
         assertEquals(503, move(white, "DUEL01", whiteToken, "e2", "e4").statusCode());
         assertTrue(rooms.execute("DUEL01").game().moves().isEmpty());
-        assertEquals(200, move(white, "DUEL01", whiteToken, "e2", "e4").statusCode());
+        var turn = move(white, "DUEL01", whiteToken, "e2", "e4");
+        assertEquals(200, turn.statusCode());
+        JsonObject turnData = data(turn);
+        assertEquals(data(created).get("id"), turnData.get("id"));
+        JsonObject room = turnData.getAsJsonObject("room");
+        assertEquals("DUEL01", room.get("code").getAsString());
+        assertEquals("Alice", room.getAsJsonObject("white").get("name").getAsString());
+        assertEquals("Stockfish", room.getAsJsonObject("black").get("name").getAsString());
+        assertEquals(2, room.getAsJsonArray("moves").size());
         assertEquals(List.of(new Move(Square.at("e2"), Square.at("e4"))), enginePosition.get().moves());
         var resumed = white.send(create, HttpResponse.BodyHandlers.ofString());
         assertEquals(201, resumed.statusCode());
