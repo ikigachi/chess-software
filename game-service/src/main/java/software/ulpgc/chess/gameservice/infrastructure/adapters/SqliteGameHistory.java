@@ -53,8 +53,14 @@ final class SqliteGameHistory {
     }
 
     void saveMoves(Connection connection, String roomCode, Game game) throws SQLException {
-        HistoryKey history = historyKey(connection, roomCode, game.id());
-        List<Move> moves = game.moves();
+        writeMoves(connection, historyKey(connection, roomCode, game.id()), game.moves());
+    }
+
+    void saveMovesById(Connection connection, Game game) throws SQLException {
+        writeMoves(connection, new HistoryKey("game_moves", "game_id", game.id()), game.moves());
+    }
+
+    private void writeMoves(Connection connection, HistoryKey history, List<Move> moves) throws SQLException {
         try (PreparedStatement delete = connection.prepareStatement("DELETE FROM %s WHERE %s = ?"
                      .formatted(history.table(), history.column()));
              PreparedStatement insert = connection.prepareStatement("""

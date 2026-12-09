@@ -177,6 +177,25 @@ class SqliteRoomRepositoryTest {
         }
     }
 
+    @Test void savesANewTurnByGameIdWithoutDependingOnRoomMetadata() throws Exception {
+        Path database = directory.resolve("rooms.sqlite");
+        var repository = repository(database);
+        User white = new User("white", "Alice");
+        User black = new User("black", "Bob");
+        String gameId = "72c62e3d-ba94-4f85-945e-eba1f0a04611";
+        Room stored = new Room("ROOM01", white, black, Game.initial(gameId));
+        repository.save(stored);
+
+        Room catalogSnapshot = new Room("OTHER-CODE", new User(white.id(), "Another name"), black, stored.game());
+        Game advanced = stored.move(white, move("e2e4", null)).game();
+        assertTrue(repository.saveGameIfCurrent(catalogSnapshot, advanced));
+        assertFalse(repository.saveGameIfCurrent(catalogSnapshot, stored.move(white, move("d2d4", null)).game()));
+
+        var reopened = repository(database);
+        assertEquals(advanced, reopened.findByGameId(gameId).orElseThrow().game());
+        assertEquals(new Room(stored.code(), white, black, advanced), reopened.findByCode(stored.code()).orElseThrow());
+    }
+
     @Test void joiningPreservesStoredMovesAndRollsBackBothSeatWritesOnFailure() throws Exception {
         Path database = directory.resolve("rooms.sqlite");
         var repository = repository(database);

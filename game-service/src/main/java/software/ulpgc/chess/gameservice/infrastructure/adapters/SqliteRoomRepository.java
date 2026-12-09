@@ -191,9 +191,7 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         try (var connection = database.openConnection()) {
             connection.setAutoCommit(false);
             try {
-                boolean current = readRoom(connection, expected.code()).filter(expected::equals).isPresent()
-                        && readAssignedSeats(connection, updated.id()).map(GameSeats.from(expected)::equals).orElse(true);
-                if (current) history.saveMoves(connection, expected.code(), updated);
+                boolean current = saveCurrentGame(connection, expected, updated);
                 connection.commit();
                 return current;
             } catch (SQLException | IllegalArgumentException exception) {
@@ -203,6 +201,21 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
         } catch (SQLException | IllegalArgumentException exception) {
             throw new IllegalStateException("Could not save the game history.", exception);
         }
+    }
+
+    private boolean saveCurrentGame(Connection connection, Room expected, Game updated) throws SQLException {
+        String gameId = updated.id();
+        var seats = readAssignedSeats(connection, gameId);
+        if (seats.isEmpty()) {
+            if (readRoom(connection, expected.code()).filter(expected::equals).isEmpty()) return false;
+            history.saveMoves(connection, expected.code(), updated);
+            return true;
+        }
+
+        if (!seats.orElseThrow().equals(GameSeats.from(expected))
+                || !history.readGameById(connection, gameId).equals(expected.game())) return false;
+        history.saveMovesById(connection, updated);
+        return true;
     }
 
     @Override public Room createOnce(RoomCreation creation) {

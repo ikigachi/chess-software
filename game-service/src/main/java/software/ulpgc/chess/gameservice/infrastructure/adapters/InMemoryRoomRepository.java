@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.Game;
+import software.ulpgc.chess.application.domain.model.GameWithSeats;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.gameservice.application.ports.BlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
@@ -46,8 +47,11 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
 
     @Override public synchronized boolean saveGameIfCurrent(Room expected, Game updated) {
         if (!expected.game().id().equals(updated.id())) throw new IllegalArgumentException("The game identifier cannot change.");
-        if (!expected.equals(rooms.get(expected.code()))) return false;
-        rooms.put(expected.code(), new Room(expected.code(), expected.white(), expected.black(), updated));
+        var savedRoom = roomByGameId(updated.id());
+        if (savedRoom.isEmpty()) return false;
+        Room stored = savedRoom.orElseThrow();
+        if (!GameWithSeats.from(expected).equals(GameWithSeats.from(stored))) return false;
+        rooms.put(stored.code(), new Room(stored.code(), stored.white(), stored.black(), updated));
         return true;
     }
 
@@ -70,6 +74,10 @@ public class InMemoryRoomRepository implements RoomRepository, RoomCreationStore
     }
 
     private boolean gameIdIsInUse(String gameId) {
-        return rooms.values().stream().anyMatch(room -> room.game().id().equals(gameId));
+        return roomByGameId(gameId).isPresent();
+    }
+
+    private Optional<Room> roomByGameId(String gameId) {
+        return rooms.values().stream().filter(room -> room.game().id().equals(gameId)).findFirst();
     }
 }
