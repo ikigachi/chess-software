@@ -6,6 +6,7 @@ import io.javalin.Javalin;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.domain.model.GameCreation;
 import software.ulpgc.chess.gameservice.application.ports.BlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.ChessEngine;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
@@ -70,6 +71,11 @@ class GameHttpIntegrationTest {
 
     private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(
             R repository, Clock clock, MatchCreator matches, ChessEngine engine) throws Exception {
+        start(repository, clock, matches, engine, new GetRoomUseCase(repository));
+    }
+
+    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(
+            R repository, Clock clock, MatchCreator matches, ChessEngine engine, GetRoomUseCase gameQuery) throws Exception {
         playerServer = createPlayerHttpServer(0);
         playerServer.start();
         playerIdentity = new HttpPlayerService(playerServer.uri());
@@ -82,7 +88,7 @@ class GameHttpIntegrationTest {
         var duels = engine == null ? null : new StockfishDuelUseCases(repository, repository, engine);
         server = new GameHttpServer(0, api,
                 new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), rooms,
-                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches, duels),
+                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches, duels, gameQuery),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerIdentity, playerIdentity), sessions, new RoomJsonCodec()),
                 new BrowserAccountApiHandler(accountAccess, sessions));
         server.start();
@@ -180,6 +186,45 @@ class GameHttpIntegrationTest {
         assertEquals(2, data(resumed).getAsJsonObject("room").getAsJsonArray("moves").size());
         assertEquals(Piece.BlackPawn, rooms.execute("DUEL01").game().pieceAt(Square.at("e5")));
         assertEquals(Color.White, rooms.execute("DUEL01").game().turn());
+    }
+
+    @Test void readsAStandaloneGameUsingTheCatalogCodeAndRecordedNames(@TempDir Path directory) throws Exception {
+        String gatewayToken = "test-gateway-secret-0123456789abcdef";
+        String gameId = "9c9363bd-5528-468a-8fdc-6318af3c3603";
+        String match = """
+                {"code":"CATALOG1","gameId":"%s","createdAt":"2025-01-02T03:04:05Z",
+                 "white":{"id":"white-player","name":"Recorded Alice"},"black":null}
+                """.formatted(gameId);
+        var database = new SqliteDatabase(directory.resolve("rooms.sqlite"));
+        database.initialize();
+        var repository = new SqliteRoomRepository(database);
+        new SqliteGameCreationStore(database).createOnce(new GameCreation("op-1", gameId, "white-player"));
+        var catalogResponse = new AtomicReference<>(match);
+        var catalog = Javalin.create(config -> config.routes.get("/internal/match-catalog/{code}", context -> {
+            assertEquals("Bearer " + gatewayToken, context.header("Authorization"));
+            if ("CATALOG1".equals(context.pathParam("code")))
+                context.contentType("application/json").result(catalogResponse.get());
+            else context.status(404);
+        })).start("127.0.0.1", 0);
+        try (var matches = new HttpMatchesService(URI.create("http://127.0.0.1:" + catalog.port()), gatewayToken)) {
+            stop();
+            start(repository, Clock.systemUTC(), matches, null, new GetRoomUseCase(repository, matches, repository));
+            var response = get(white, "/games/catalog1");
+            assertEquals(200, response.statusCode());
+            assertTrue(response.headers().allValues("Set-Cookie").isEmpty());
+            var result = data(response);
+            assertEquals(gameId, result.get("id").getAsString());
+            var room = result.getAsJsonObject("room");
+            assertEquals("CATALOG1", room.get("code").getAsString());
+            assertEquals("Recorded Alice", room.getAsJsonObject("white").get("name").getAsString());
+            assertTrue(room.get("black").isJsonNull());
+            assertTrue(repository.findByCode("CATALOG1").isEmpty());
+            assertEquals(404, get(white, "/games/MISSING").statusCode());
+            catalogResponse.set(match.replace("white-player", "different-player"));
+            assertEquals(503, get(white, "/games/CATALOG1").statusCode());
+        } finally {
+            catalog.stop();
+        }
     }
 
     private JsonObject data(HttpResponse<String> response) {

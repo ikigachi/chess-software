@@ -40,7 +40,7 @@ public final class GameHttpServer implements AutoCloseable {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
             config.router.handlerWrapper(endpoint -> MATCH_HISTORY_PATH.equals(endpoint.path) ||
-                    endpoint.method == HandlerType.PUT && GAME_PATH.equals(endpoint.path) ||
+                    GAME_PATH.equals(endpoint.path) ||
                     endpoint.method == HandlerType.POST && (GAMES_PATH.equals(endpoint.path) || ROOM_ENTRY_PATH.equals(endpoint.path))
                     ? endpoint.handler : context -> {
                         synchronized (roomLock) { endpoint.handler.handle(context); }

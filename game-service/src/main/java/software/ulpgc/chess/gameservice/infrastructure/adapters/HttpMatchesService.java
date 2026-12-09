@@ -10,6 +10,7 @@ import com.google.gson.Strictness;
 import software.ulpgc.chess.application.domain.model.RecordedMatch;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationConflictException;
+import software.ulpgc.chess.gameservice.application.ports.MatchCatalogReader;
 import software.ulpgc.chess.gameservice.application.ports.MatchCreator;
 import software.ulpgc.chess.gameservice.application.ports.MatchHistoryReader;
 import software.ulpgc.chess.gameservice.application.ports.MatchRoomEntry;
@@ -26,9 +27,10 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
-public final class HttpMatchesService implements MatchCreator, MatchRoomEntry, MatchHistoryReader, AutoCloseable {
+public final class HttpMatchesService implements MatchCreator, MatchRoomEntry, MatchHistoryReader, MatchCatalogReader, AutoCloseable {
     private final URI origin;
     private final String authorization;
     private final HttpClient client;
@@ -55,6 +57,26 @@ public final class HttpMatchesService implements MatchCreator, MatchRoomEntry, M
         return sendCommand("/internal/matches/participants", code, new EntryRequest(code, player.id(), player.name()), 200);
     }
 
+    @Override public Optional<RecordedMatch> findByCode(String code) {
+        String path = "/internal/match-catalog/" + URLEncoder.encode(code, StandardCharsets.UTF_8);
+        var request = HttpRequest.newBuilder(origin.resolve(path)).timeout(Duration.ofSeconds(6))
+                .header("Authorization", authorization).GET().build();
+        try {
+            var response = client.send(request, HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), 8192));
+            if (response.statusCode() == 404) return Optional.empty();
+            if (response.statusCode() != 200) throw new IOException("Match catalog returned HTTP " + response.statusCode() + ".");
+            var fields = gson.fromJson(new String(response.body(), StandardCharsets.UTF_8), JsonObject.class);
+            var match = readRecordedMatch(fields);
+            if (!code.equals(match.code())) throw new IOException("Match catalog returned a different room code.");
+            return Optional.of(match);
+        } catch (IOException | JsonParseException | IllegalArgumentException | DateTimeException exception) {
+            throw new IllegalStateException("Could not read the recorded match.", exception);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Reading the recorded match was interrupted.", exception);
+        }
+    }
+
     @Override public List<RecordedMatch> findByPlayer(User player) {
         String playerId = URLEncoder.encode(player.id(), StandardCharsets.UTF_8).replace("+", "%20");
         var request = HttpRequest.newBuilder(origin.resolve("/internal/players/" + playerId + "/matches"))
@@ -77,16 +99,20 @@ public final class HttpMatchesService implements MatchCreator, MatchRoomEntry, M
         var matches = new ArrayList<RecordedMatch>();
         for (var entry : response) {
             if (!entry.isJsonObject()) throw new IOException("Expected a recorded match.");
-            var fields = entry.getAsJsonObject();
-            User white = readParticipant(fields.get("white"));
-            JsonElement blackField = fields.get("black");
-            User black = blackField != null && blackField.isJsonNull() ? null : readParticipant(blackField);
-            var match = new RecordedMatch(requireResponseString(fields, "code"), requireResponseString(fields, "gameId"),
-                    white, black, Instant.parse(requireResponseString(fields, "createdAt")));
+            var match = readRecordedMatch(entry.getAsJsonObject());
             if (!match.hasPlayer(player)) throw new IOException("Match history contains a different player's game.");
             matches.add(match);
         }
         return List.copyOf(matches);
+    }
+
+    private RecordedMatch readRecordedMatch(JsonObject fields) throws IOException {
+        String code = requireResponseString(fields, "code");
+        User white = readParticipant(fields.get("white"));
+        JsonElement blackField = fields.get("black");
+        User black = blackField != null && blackField.isJsonNull() ? null : readParticipant(blackField);
+        return new RecordedMatch(code, requireResponseString(fields, "gameId"), white, black,
+                Instant.parse(requireResponseString(fields, "createdAt")));
     }
 
     private User readParticipant(JsonElement participant) throws IOException {

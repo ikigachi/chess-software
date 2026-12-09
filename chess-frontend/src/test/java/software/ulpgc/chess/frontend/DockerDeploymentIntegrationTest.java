@@ -226,7 +226,7 @@ class DockerDeploymentIntegrationTest {
             try {
                 readJsonResponse(sendJson(white, "/games", "POST", creation), 503);
                 assertEquals(whiteState, loadState(white));
-                assertEquals(404, send(white, "/games/" + code, "GET", null).statusCode());
+                readJsonResponse(send(white, "/games/" + code, "GET", null), 503);
             } finally {
                 runCompose("start", "matches-service");
             }
@@ -294,6 +294,7 @@ class DockerDeploymentIntegrationTest {
             readJsonResponse(sendJoin(black, code, "wrong", "Rejected guest"), 403);
             runCompose("stop", "matches-service");
             try {
+                readJsonResponse(send(white, "/games/" + code, "GET", null), 200);
                 readJsonResponse(sendJoin(black, code, blackToken, "First guest"), 503);
                 assertEquals(blackState, loadState(black));
                 assertTrue(loadState(white).getAsJsonObject("room").get("black").isJsonNull());

@@ -27,6 +27,7 @@ public final class GameApiHandler {
     private final CreateRoomUseCase create;
     private final CreateRoomOnceUseCase createOnce;
     private final GetRoomUseCase get;
+    private final GetRoomUseCase gameQuery;
     private final MoveUseCase move;
     private final BrowserSessions sessions;
     private final RoomJsonCodec codec;
@@ -45,9 +46,16 @@ public final class GameApiHandler {
 
     public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
                           BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches, StockfishDuelUseCases duels) {
+        this(create, createOnce, get, move, sessions, codec, matches, duels, get);
+    }
+
+    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
+                          BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches, StockfishDuelUseCases duels,
+                          GetRoomUseCase gameQuery) {
         this.create = Objects.requireNonNull(create);
         this.createOnce = Objects.requireNonNull(createOnce);
         this.get = Objects.requireNonNull(get);
+        this.gameQuery = Objects.requireNonNull(gameQuery);
         this.move = Objects.requireNonNull(move);
         this.sessions = Objects.requireNonNull(sessions);
         this.codec = Objects.requireNonNull(codec);
@@ -59,7 +67,7 @@ public final class GameApiHandler {
         String code = context.pathParam("id").toUpperCase(Locale.ROOT);
         Room room;
         try {
-            room = get.execute(code);
+            room = gameQuery.execute(code);
         } catch (IllegalArgumentException exception) {
             error(context, 404, "Game not found.");
             return;
