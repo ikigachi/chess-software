@@ -6,6 +6,7 @@ import io.javalin.Javalin;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.ports.BlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.ChessEngine;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.ports.MatchCreator;
@@ -54,20 +55,20 @@ class GameHttpIntegrationTest {
         start(new InMemoryRoomRepository());
     }
 
-    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter> void start(R repository) throws Exception {
+    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(R repository) throws Exception {
         start(repository, Clock.systemUTC());
     }
 
-    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter> void start(R repository, Clock clock) throws Exception {
+    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(R repository, Clock clock) throws Exception {
         start(repository, clock, null);
     }
 
-    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter> void start(
+    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(
             R repository, Clock clock, MatchCreator matches) throws Exception {
         start(repository, clock, matches, null);
     }
 
-    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter> void start(
+    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(
             R repository, Clock clock, MatchCreator matches, ChessEngine engine) throws Exception {
         playerServer = createPlayerHttpServer(0);
         playerServer.start();
@@ -76,7 +77,7 @@ class GameHttpIntegrationTest {
         var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
         BrowserSessions sessions = new BrowserSessions(playerIdentity, accountAccess, clock);
         rooms = new GetRoomUseCase(repository);
-        RoomApiHandler api = new RoomApiHandler(rooms, new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository)),
+        RoomApiHandler api = new RoomApiHandler(rooms, new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository, repository)),
                 sessions, new RoomJsonCodec());
         var duels = engine == null ? null : new StockfishDuelUseCases(repository, repository, engine);
         server = new GameHttpServer(0, api,

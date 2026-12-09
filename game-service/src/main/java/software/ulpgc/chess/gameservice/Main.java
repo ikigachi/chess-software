@@ -14,7 +14,7 @@ public class Main {
         database.initialize();
         var repository = new SqliteRoomRepository(database);
         GetRoomUseCase get = new GetRoomUseCase(repository);
-        EnterRoomUseCase enter = new EnterRoomUseCase(get, new JoinRoomUseCase(repository));
+        EnterRoomUseCase enter = new EnterRoomUseCase(get, new JoinRoomUseCase(repository, repository));
         RoomJsonCodec codec = new RoomJsonCodec();
         CreateRoomUseCase create = new CreateRoomUseCase(repository);
         MoveUseCase move = new MoveUseCase(repository, repository);

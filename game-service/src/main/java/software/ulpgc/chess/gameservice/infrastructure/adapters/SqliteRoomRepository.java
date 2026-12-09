@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.*;
+import software.ulpgc.chess.gameservice.application.ports.BlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.ports.GameById;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
@@ -17,7 +18,8 @@ import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 
-public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime, GameById, GameHistoryWriter {
+public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime,
+        GameById, GameHistoryWriter, BlackSeatWriter {
     private final SqliteDatabase database;
     private final SqliteGameHistory history;
 
@@ -135,6 +137,52 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not save the room.", exception);
+        }
+    }
+
+    @Override public boolean assignBlackSeat(Room joinedRoom) {
+        if (joinedRoom.black() == null) throw new IllegalArgumentException("A Black player is required.");
+        try (var connection = database.openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                boolean assigned = assignRoomBlackSeat(connection, joinedRoom);
+                if (assigned) assignGameBlackSeat(connection, joinedRoom);
+                connection.commit();
+                return assigned;
+            } catch (SQLException exception) {
+                rollback(connection, exception);
+                throw exception;
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not save the Black seat.", exception);
+        }
+    }
+
+    private boolean assignRoomBlackSeat(Connection connection, Room room) throws SQLException {
+        try (var update = connection.prepareStatement("""
+                UPDATE rooms SET black_id = ?, black_name = ?
+                WHERE code = ? AND game_id = ? AND white_id = ? AND white_name = ? AND black_id IS NULL
+                """)) {
+            update.setString(1, room.black().id());
+            update.setString(2, room.black().name());
+            update.setString(3, room.code());
+            update.setString(4, room.game().id());
+            update.setString(5, room.white().id());
+            update.setString(6, room.white().name());
+            return update.executeUpdate() == 1;
+        }
+    }
+
+    private void assignGameBlackSeat(Connection connection, Room room) throws SQLException {
+        String gameId = room.game().id();
+        try (var update = connection.prepareStatement("""
+                UPDATE game_seats SET black_id = ? WHERE game_id = ? AND white_id = ? AND black_id IS NULL
+                """)) {
+            update.setString(1, room.black().id());
+            update.setString(2, gameId);
+            update.setString(3, room.white().id());
+            if (update.executeUpdate() == 0 && readAssignedSeats(connection, gameId).isPresent())
+                throw new SQLException("The game seats do not match the stored room.");
         }
     }
 

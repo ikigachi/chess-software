@@ -88,7 +88,7 @@ class AccountPermissionsHttpTest {
         var create = new CreateRoomUseCase(rooms);
         var get = new GetRoomUseCase(rooms);
         var move = new MoveUseCase(rooms, rooms);
-        var api = new RoomApiHandler(get, new EnterRoomUseCase(get, new JoinRoomUseCase(rooms)), sessions, codec);
+        var api = new RoomApiHandler(get, new EnterRoomUseCase(get, new JoinRoomUseCase(rooms, rooms)), sessions, codec);
         game = new GameHttpServer(0, api, new GameApiHandler(create, new CreateRoomOnceUseCase(rooms), get, move, sessions, codec),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerClient, playerClient, playerClient), sessions, codec),
                 new BrowserAccountApiHandler(access, sessions));

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
+import software.ulpgc.chess.gameservice.application.usecases.JoinRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
@@ -174,6 +175,37 @@ class SqliteRoomRepositoryTest {
              var rows = statement.executeQuery("SELECT game_id FROM game_seats")) {
             assertFalse(rows.next());
         }
+    }
+
+    @Test void joiningPreservesStoredMovesAndRollsBackBothSeatWritesOnFailure() throws Exception {
+        Path database = directory.resolve("rooms.sqlite");
+        var repository = repository(database);
+        User white = new User("white", "Alice");
+        User black = new User("black", "Bob");
+        Game recorded = Game.initial("game-1").move(move("e2e4", null));
+        Room waiting = new Room("ROOM01", white, null, recorded);
+        repository.save(waiting);
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE TRIGGER reject_history_rewrite BEFORE DELETE ON game_moves
+                    BEGIN SELECT RAISE(ABORT, 'The join must preserve existing move rows'); END
+                    """);
+            statement.executeUpdate("""
+                    CREATE TRIGGER reject_black_assignment BEFORE UPDATE OF black_id ON game_seats
+                    WHEN NEW.black_id = 'rejected'
+                    BEGIN SELECT RAISE(ABORT, 'Test assignment failure'); END
+                    """);
+        }
+
+        var join = new JoinRoomUseCase(repository, repository);
+        assertThrows(IllegalStateException.class, () -> join.execute(waiting.code(), new User("rejected", "Rejected")));
+        assertEquals(waiting, repository.findByCode(waiting.code()).orElseThrow());
+        Room joined = join.execute(waiting.code(), black);
+        assertEquals(GameWithSeats.from(joined), repository.findByGameId(recorded.id()).orElseThrow());
+        assertFalse(repository.assignBlackSeat(waiting.join(new User("other", "Other"))));
+        assertEquals(joined, repository(database).findByCode(waiting.code()).orElseThrow());
+        assertEquals(recorded, joined.game());
     }
 
     @Test void aFailedGameHistoryWritePreservesThePreviouslySavedPosition() throws Exception {
