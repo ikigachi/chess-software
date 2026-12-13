@@ -41,17 +41,17 @@ public final class RoomApiHandler implements Handler {
         User player;
         synchronized (roomLock) {
             session = sessions.getOrCreateSession(context);
-            if (!session.token.equals(fields.token())) {
+            if (!session.token().equals(fields.token())) {
                 error(context, 403, ApiMessages.INVALID_TOKEN, session);
                 return;
             }
-            player = new User(session.user.id(), fields.name());
+            player = new User(session.user().id(), fields.name());
             code = codec.normalizeRoomCode(fields.code());
             if (matches == null) {
                 showJoinedRoom(context, session, player, enter.execute(code, player));
                 return;
             }
-            previousCode = session.code;
+            previousCode = session.code();
         }
 
         String gameId = matches.enter(code, player);
@@ -67,8 +67,7 @@ public final class RoomApiHandler implements Handler {
     }
 
     private void showJoinedRoom(Context context, BrowserSessions.Session session, User player, Room room) {
-        session.user = player;
-        session.code = room.code();
+        sessions.selectRoom(session, player, room.code());
         snapshot(context, session, room, "You are in room " + room.code() + ".");
     }
 
@@ -77,12 +76,11 @@ public final class RoomApiHandler implements Handler {
         if (body == null) return;
         String token = codec.readRoomViewToken(body);
         var session = sessions.findActiveSession(context).orElseThrow(SecurityException::new);
-        if (!session.token.equals(token)) {
+        if (!session.token().equals(token)) {
             error(context, 403, ApiMessages.INVALID_TOKEN, session);
             return;
         }
-        session.code = null;
-        sessions.markSessionActive(session);
+        sessions.clearRoomSelection(session);
         snapshot(context, session, null, ApiMessages.ROOM_VIEW_CLEARED);
     }
 
@@ -117,19 +115,19 @@ public final class RoomApiHandler implements Handler {
     }
 
     private Room current(BrowserSessions.Session session) {
-        return session.code == null ? null : get.execute(session.code);
+        return session.code() == null ? null : get.execute(session.code());
     }
 
     private void snapshot(Context context, BrowserSessions.Session session, Room room, String message) {
         boolean whiteConnected = room != null && sessions.isPresent(room.code(), room.white());
         boolean blackConnected = room != null && (StockfishDuelUseCases.isStockfishDuel(room)
                 || sessions.isPresent(room.code(), room.black()));
-        HttpResponses.json(context, 200, codec.snapshot(room, session.user, session.token, message,
+        HttpResponses.json(context, 200, codec.snapshot(room, session.user(), session.token(), message,
                 whiteConnected, blackConnected));
     }
 
     private void error(Context context, int status, String message, BrowserSessions.Session session) {
-        HttpResponses.json(context, status, codec.error(message, session == null ? null : session.token));
+        HttpResponses.json(context, status, codec.error(message, session == null ? null : session.token()));
     }
 
 }

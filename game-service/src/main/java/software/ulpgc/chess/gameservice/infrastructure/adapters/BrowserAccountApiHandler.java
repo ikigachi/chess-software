@@ -43,7 +43,7 @@ public final class BrowserAccountApiHandler {
         JsonObject request = readJsonRequest(context);
         if (request == null) return;
         var previous = requireControlSession(context, request);
-        String token = previous.accountToken == null ? sessions.accountToken(context) : previous.accountToken;
+        String token = previous.accountToken() == null ? sessions.accountToken(context) : previous.accountToken();
         if (token != null) accounts.logout(token);
         sendSession(context, 200, sessions.discardAccount(context, previous), false, "Signed out.");
     }
@@ -53,8 +53,8 @@ public final class BrowserAccountApiHandler {
         if (request == null) return;
         var control = requireControlSession(context, request);
         var session = sessions.getOrCreateSession(context);
-        if (session.accountToken != null) throw new SecurityException("Sign out before registering another account.");
-        accounts.register(session.user, session.credential, readString(request, "username"), readString(request, "password"));
+        if (session.accountToken() != null) throw new SecurityException("Sign out before registering another account.");
+        accounts.register(session.user(), session.credential(), readString(request, "username"), readString(request, "password"));
         sendSession(context, 201, control, true, "Account created. Sign in to continue.");
     }
 
@@ -63,8 +63,8 @@ public final class BrowserAccountApiHandler {
         if (request == null) return;
         requireControlSession(context, request);
         var session = sessions.getOrCreateSession(context);
-        if (session.accountToken == null) throw new SecurityException("Sign in before deactivating an account.");
-        accounts.deactivate(session.user, session.accountToken, readString(request, "password"));
+        if (session.accountToken() == null) throw new SecurityException("Sign in before deactivating an account.");
+        accounts.deactivate(session.user(), session.accountToken(), readString(request, "password"));
         sendSession(context, 200, sessions.discardAccount(context, session), false, "Account deactivated.");
     }
 
@@ -73,7 +73,7 @@ public final class BrowserAccountApiHandler {
         if (origin != null && !origin.equals(context.req().getScheme() + "://" + context.header("Host")))
             throw new InvalidBrowserTokenException();
         var session = sessions.findControlSession(context).orElseThrow(() -> new SecurityException("Load the session before continuing."));
-        if (!session.token.equals(readString(request, "token"))) throw new InvalidBrowserTokenException();
+        if (!session.token().equals(readString(request, "token"))) throw new InvalidBrowserTokenException();
         return session;
     }
 
@@ -103,9 +103,9 @@ public final class BrowserAccountApiHandler {
     }
 
     private void sendSession(Context context, int status, BrowserSessions.Session session, boolean requiresLogin, String message) {
-        Viewer viewer = requiresLogin || session.user == null ? null : new Viewer(session.user.id(), session.user.name());
-        HttpResponses.json(context, status, gson.toJson(new SessionView(session.accountToken != null && !requiresLogin,
-                requiresLogin, viewer, session.token, message)));
+        Viewer viewer = requiresLogin || session.user() == null ? null : new Viewer(session.user().id(), session.user().name());
+        HttpResponses.json(context, status, gson.toJson(new SessionView(session.accountToken() != null && !requiresLogin,
+                requiresLogin, viewer, session.token(), message)));
     }
 
     public static final class InvalidBrowserTokenException extends SecurityException {}

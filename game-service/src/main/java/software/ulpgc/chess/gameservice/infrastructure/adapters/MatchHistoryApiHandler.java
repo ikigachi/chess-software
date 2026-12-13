@@ -23,7 +23,7 @@ public final class MatchHistoryApiHandler {
         HistorySession request;
         synchronized (roomLock) {
             var session = sessions.findActiveSession(context).orElseThrow(SecurityException::new);
-            request = new HistorySession(session, session.token, session.user);
+            request = new HistorySession(session, session.token(), session.user());
         }
 
         String history = codec.matchHistory(matches.findByPlayer(request.player()));

@@ -83,11 +83,11 @@ public final class GameApiHandler {
             CreationSession creation;
             synchronized (roomLock) {
                 var session = sessions.getOrCreateSession(context);
-                if (!session.token.equals(request.token())) {
+                if (!session.token().equals(request.token())) {
                     error(context, 403, ApiMessages.INVALID_TOKEN);
                     return;
                 }
-                User user = new User(session.user.id(), request.name());
+                User user = new User(session.user().id(), request.name());
                 if (request.operationKey() == null) {
                     showCreatedRoom(context, session, user, create.execute(user));
                     return;
@@ -98,7 +98,7 @@ public final class GameApiHandler {
                     return;
                 }
                 RoomCreation.requireOperationKey(request.operationKey());
-                creation = new CreationSession(session, session.code, code, user);
+                creation = new CreationSession(session, session.code(), code, user);
             }
 
             String gameId = matches.createOnce(request.operationKey(), creation.code(), creation.user());
@@ -121,8 +121,7 @@ public final class GameApiHandler {
     }
 
     private void showCreatedRoom(Context context, BrowserSessions.Session session, User user, Room room) {
-        session.user = user;
-        session.code = room.code();
+        sessions.selectRoom(session, user, room.code());
         context.header("Location", "/games/" + room.code());
         HttpResponses.json(context, 201, codec.game(room));
     }
@@ -135,12 +134,12 @@ public final class GameApiHandler {
         if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
         var request = codec.createRequest(body);
         var session = sessions.getOrCreateSession(context);
-        if (!session.token.equals(request.token())) {
+        if (!session.token().equals(request.token())) {
             error(context, 403, ApiMessages.INVALID_TOKEN);
             return;
         }
         String code = normalizeCreationCode(context.pathParam("code"));
-        User player = new User(session.user.id(), request.name());
+        User player = new User(session.user().id(), request.name());
         try {
             showCreatedRoom(context, session, player, duels.createOrResume(code, player));
         } catch (RoomCreationConflictException exception) {
@@ -160,11 +159,11 @@ public final class GameApiHandler {
         Move requestedMove;
         synchronized (roomLock) {
             session = sessions.getOrCreateSession(context);
-            if (!session.token.equals(request.token())) {
+            if (!session.token().equals(request.token())) {
                 error(context, 403, ApiMessages.INVALID_TOKEN);
                 return;
             }
-            player = session.user;
+            player = session.user();
             requestedMove = request.toMove();
             try {
                 room = get.execute(code);

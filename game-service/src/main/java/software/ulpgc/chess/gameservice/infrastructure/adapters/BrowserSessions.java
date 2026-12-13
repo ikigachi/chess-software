@@ -136,6 +136,21 @@ public final class BrowserSessions {
 
     String accountToken(Context context) { return readCookie(context, "regalia-account"); }
 
+    void selectRoom(Session session, User player, String code) {
+        session.user = player;
+        session.code = code;
+    }
+
+    void clearRoomSelection(Session session) {
+        session.code = null;
+        markSessionActive(session);
+    }
+
+    void updateSessionProfile(Session session, User profile) {
+        session.user = profile;
+        markSessionActive(session);
+    }
+
     void markSessionActive(Session session) {
         session.lastSeen = clock.millis();
         session.lastActive = session.lastSeen;
@@ -189,13 +204,20 @@ public final class BrowserSessions {
     }
 
     static final class Session {
-        String token = UUID.randomUUID().toString();
-        final String credential;
-        User user;
-        String accountToken;
-        String code;
-        long lastSeen;
-        long lastActive;
-        Session(String credential) { this.credential = Objects.requireNonNull(credential); }
+        private String token = UUID.randomUUID().toString();
+        private final String credential;
+        private User user;
+        private String accountToken;
+        private String code;
+        private long lastSeen;
+        private long lastActive;
+
+        private Session(String credential) { this.credential = Objects.requireNonNull(credential); }
+
+        String token() { return token; }
+        String credential() { return credential; }
+        User user() { return user; }
+        String accountToken() { return accountToken; }
+        String code() { return code; }
     }
 }
