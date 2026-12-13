@@ -26,7 +26,6 @@ import java.util.Objects;
 public final class GameApiHandler {
     private final CreateRoomUseCase create;
     private final CreateRoomOnceUseCase createOnce;
-    private final GetRoomUseCase get;
     private final GetRoomUseCase gameQuery;
     private final MoveUseCase move;
     private final BrowserSessions sessions;
@@ -34,27 +33,20 @@ public final class GameApiHandler {
     private final MatchCreator matches;
     private final StockfishDuelUseCases duels;
 
-    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
+    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase gameQuery, MoveUseCase move,
                           BrowserSessions sessions, RoomJsonCodec codec) {
-        this(create, createOnce, get, move, sessions, codec, null);
+        this(create, createOnce, gameQuery, move, sessions, codec, null);
     }
 
-    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
+    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase gameQuery, MoveUseCase move,
                           BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches) {
-        this(create, createOnce, get, move, sessions, codec, matches, null);
+        this(create, createOnce, gameQuery, move, sessions, codec, matches, null);
     }
 
-    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
+    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase gameQuery, MoveUseCase move,
                           BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches, StockfishDuelUseCases duels) {
-        this(create, createOnce, get, move, sessions, codec, matches, duels, get);
-    }
-
-    public GameApiHandler(CreateRoomUseCase create, CreateRoomOnceUseCase createOnce, GetRoomUseCase get, MoveUseCase move,
-                          BrowserSessions sessions, RoomJsonCodec codec, MatchCreator matches, StockfishDuelUseCases duels,
-                          GetRoomUseCase gameQuery) {
         this.create = Objects.requireNonNull(create);
         this.createOnce = Objects.requireNonNull(createOnce);
-        this.get = Objects.requireNonNull(get);
         this.gameQuery = Objects.requireNonNull(gameQuery);
         this.move = Objects.requireNonNull(move);
         this.sessions = Objects.requireNonNull(sessions);
@@ -154,9 +146,6 @@ public final class GameApiHandler {
         String code = context.pathParam("id").toUpperCase(Locale.ROOT);
         BrowserSessions.Session session;
         User player;
-        Room room;
-        GameWithSeats expected;
-        Move requestedMove;
         synchronized (roomLock) {
             session = sessions.getOrCreateSession(context);
             if (!session.token().equals(request.token())) {
@@ -164,18 +153,23 @@ public final class GameApiHandler {
                 return;
             }
             player = session.user();
-            requestedMove = request.toMove();
-            try {
-                room = get.execute(code);
-            } catch (IllegalArgumentException exception) {
-                error(context, 404, "Game not found.");
-                return;
-            }
-            expected = GameWithSeats.from(room);
-            if (!StockfishDuelUseCases.isStockfishDuel(room)) {
+        }
+
+        Move requestedMove = request.toMove();
+        Room room;
+        try {
+            room = gameQuery.readRoomForMove(code);
+        } catch (IllegalArgumentException exception) {
+            error(context, 404, "Game not found.");
+            return;
+        }
+        var expected = GameWithSeats.from(room);
+        if (!StockfishDuelUseCases.isStockfishDuel(room)) {
+            synchronized (roomLock) {
+                sessions.verifyActivePlayer(context, session, request.token(), player);
                 respondWithTurn(context, room, move.execute(expected, player.id(), requestedMove));
-                return;
             }
+            return;
         }
         if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
         Game updated = duels.prepareTurn(expected, player.id(), requestedMove);

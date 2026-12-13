@@ -272,7 +272,7 @@ Game-service verifies account sessions before protected operations and permits g
 
 ### Planned service boundaries
 
-This table records the target responsibility split. The five Java services run in Compose. Matches-service reserves the code and game UUID and owns the confirmed catalog entry for keyed requests. Game-service uses the catalog and the saved game by UUID to assemble the creation response. The local room record supports entry, session views and moves during the storage migration.
+This table records the target responsibility split. The five Java services run in Compose. Matches-service reserves the code and game UUID and owns the confirmed catalog entry for keyed requests. Game-service uses the catalog and the saved game by UUID for creation responses and moves in coordinated rooms. The local room record supports entry and session views during the storage migration.
 
 | Component | Responsibility and data ownership |
 | --- | --- |
@@ -707,8 +707,11 @@ use case. The browser selects the room after game-service checks that the origin
 Room creation uses `RoomRepository` or `RoomCreationStore`. Taking the Black seat uses `BlackSeatWriter` to update the room
 and game assignments in one transaction. `GameHistoryWriter` saves turns from the expected game and its assigned player IDs.
 Both turn flows receive the current game and assigned player IDs. They check the moving player's ID
-against the seat for the current turn before applying chess rules. The HTTP adapter looks up the
-room code and includes the recorded player names alongside the updated game in the response.
+against the seat for the current turn before applying chess rules. For coordinated rooms, the public
+move route resolves the room code through matches-service and reads the game and its seats by UUID.
+The catalog's participant IDs must agree with the saved game seats. Rooms created locally with the
+code as their game identifier, including Stockfish duels, use the local room. The HTTP adapter verifies
+the active player again before saving the turn and includes the recorded player names in the response.
 For games with a `game_seats` row, SQLite checks the player IDs and current position by game identifier
 within the transaction that writes the moves. For games without a `game_seats` row, SQLite looks up the
 stored room by game identifier to check the seats and find the existing history.

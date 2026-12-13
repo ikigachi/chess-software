@@ -57,7 +57,7 @@ public class Main {
             var duels = stockfishPath == null || stockfishPath.isBlank() ? null
                     : new StockfishDuelUseCases(repository, repository, new StockfishEngine(Path.of(stockfishPath)));
             GameHttpServer server = new GameHttpServer(port, api,
-                    new GameApiHandler(create, createOnce, get, move, sessions, codec, matches, duels, gameQuery), profiles,
+                    new GameApiHandler(create, createOnce, gameQuery, move, sessions, codec, matches, duels), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), roomCommands, gameCommands, history);
             ConsulRegistration consul;
             try {

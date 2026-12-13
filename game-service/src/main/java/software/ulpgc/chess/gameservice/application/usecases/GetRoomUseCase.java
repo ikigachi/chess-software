@@ -34,6 +34,14 @@ public class GetRoomUseCase {
                 .orElseThrow(() -> new IllegalStateException("The confirmed room is missing from the catalog."));
     }
 
+    public Room readRoomForMove(String code) {
+        var local = repository.findByCode(code);
+        return local.filter(room -> room.game().id().equals(code))
+                .or(() -> findInCatalog(code))
+                .or(() -> local)
+                .orElseThrow(() -> new IllegalArgumentException("Room not found: " + code));
+    }
+
     private Optional<Room> findInCatalog(String code) {
         if (catalog == null || !code.matches("[A-Z0-9_-]{1,30}")) return Optional.empty();
         return catalog.findByCode(code).map(match -> {

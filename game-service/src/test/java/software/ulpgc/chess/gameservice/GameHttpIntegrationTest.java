@@ -87,8 +87,8 @@ class GameHttpIntegrationTest {
                 sessions, new RoomJsonCodec());
         var duels = engine == null ? null : new StockfishDuelUseCases(repository, repository, engine);
         server = new GameHttpServer(0, api,
-                new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), rooms,
-                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches, duels, gameQuery),
+                new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), gameQuery,
+                        new MoveUseCase(repository), sessions, new RoomJsonCodec(), matches, duels),
                 new PlayerProfileApiHandler(new PlayerProfileUseCases(playerIdentity, playerIdentity), sessions, new RoomJsonCodec()),
                 new BrowserAccountApiHandler(accountAccess, sessions));
         server.start();
@@ -225,6 +225,47 @@ class GameHttpIntegrationTest {
         } finally {
             catalog.stop();
         }
+    }
+
+    @Test void savesMovesByCatalogUuidWithoutALocalRoom(@TempDir Path directory) throws Exception {
+        stop();
+        String code = "CATALOG1";
+        String gameId = "9c9363bd-5528-468a-8fdc-6318af3c3603";
+        var database = new SqliteDatabase(directory.resolve("rooms.sqlite"));
+        database.initialize();
+        var repository = new SqliteRoomRepository(database);
+        var recordedMatch = new AtomicReference<RecordedMatch>();
+        var gameQuery = new GetRoomUseCase(repository, requestedCode ->
+                Optional.ofNullable(recordedMatch.get()).filter(match -> match.code().equals(requestedCode)), repository);
+        start(repository, Clock.systemUTC(), null, null, gameQuery);
+
+        var whiteSession = data(get(white, "/api/state"));
+        var blackSession = data(get(black, "/api/state"));
+        var whitePlayer = new User(whiteSession.getAsJsonObject("viewer").get("id").getAsString(), "Recorded Alice");
+        var blackPlayer = new User(blackSession.getAsJsonObject("viewer").get("id").getAsString(), "Recorded Bob");
+        new SqliteGameCreationStore(database).createOnce(new GameCreation("op-1", gameId, whitePlayer.id()));
+        try (var connection = database.openConnection();
+             var update = connection.prepareStatement("UPDATE game_seats SET black_id = ? WHERE game_id = ?")) {
+            update.setString(1, blackPlayer.id());
+            update.setString(2, gameId);
+            assertEquals(1, update.executeUpdate());
+        }
+
+        String whiteToken = whiteSession.get("token").getAsString();
+        recordedMatch.set(new RecordedMatch(code, gameId, whitePlayer, new User("other", "Other"), Instant.EPOCH));
+        assertEquals(503, move(white, code, whiteToken, "e2", "e4").statusCode());
+        assertTrue(repository.findByGameId(gameId).orElseThrow().game().moves().isEmpty());
+
+        recordedMatch.set(new RecordedMatch(code, gameId, whitePlayer, blackPlayer, Instant.EPOCH));
+        var played = move(white, code, whiteToken, "e2", "e4");
+        assertEquals(200, played.statusCode(), played.body());
+        assertEquals(gameId, data(played).get("id").getAsString());
+        assertEquals("Recorded Alice", data(played).getAsJsonObject("room").getAsJsonObject("white").get("name").getAsString());
+        var reply = move(black, code, blackSession.get("token").getAsString(), "e7", "e5");
+        assertEquals(200, reply.statusCode(), reply.body());
+        assertEquals(2, repository.findByGameId(gameId).orElseThrow().game().moves().size());
+        assertTrue(repository.findByCode(code).isEmpty());
+        assertTrue(data(get(white, "/api/state")).get("room").isJsonNull());
     }
 
     private JsonObject data(HttpResponse<String> response) {
