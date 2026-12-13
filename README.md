@@ -106,6 +106,20 @@ results, query the Consul API from inside its container:
 docker compose exec -T consul wget -qO- http://127.0.0.1:8500/v1/agent/checks
 ```
 
+### Register replicas in Consul
+
+Use the [replica configuration](compose.replicas.yaml) to run two instances each of game-service
+and matches-service. Instances in each group share that service's SQLite volume. Both game instances
+use the same `REGALIA_BROWSER_SESSION_KEY` from the setup above. Consul registers each instance
+under its group name with a distinct ID and health check. NGINX still routes browser requests
+through `game-service:8081`.
+
+```powershell
+docker compose -f compose.yaml -f compose.replicas.yaml up --build -d
+docker compose -f compose.yaml -f compose.replicas.yaml exec -T consul wget -qO- "http://127.0.0.1:8500/v1/health/service/game-service?passing"
+docker compose -f compose.yaml -f compose.replicas.yaml exec -T consul wget -qO- "http://127.0.0.1:8500/v1/health/service/matches-service?passing"
+```
+
 | Volume | File in its owning container |
 | --- | --- |
 | `players-data` | `/data/players.sqlite`, written only by `player-service` |

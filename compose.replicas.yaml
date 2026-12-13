@@ -1,0 +1,24 @@
+services:
+  game-service:
+    environment:
+      REGALIA_BROWSER_SESSION_KEY: "${REGALIA_BROWSER_SESSION_KEY:?Set REGALIA_BROWSER_SESSION_KEY for replicas}"
+
+  game-service-replica:
+    extends:
+      file: compose.yaml
+      service: game-service
+    environment:
+      REGALIA_BROWSER_SESSION_KEY: "${REGALIA_BROWSER_SESSION_KEY:?Set REGALIA_BROWSER_SESSION_KEY for replicas}"
+    depends_on:
+      - game-service
+
+  matches-service-replica:
+    extends:
+      file: compose.yaml
+      service: matches-service
+    depends_on:
+      - matches-service
+
+  consul:
+    volumes:
+      - ./infrastructure/consul/replicas.hcl:/consul/config/replicas.hcl:ro
