@@ -56,4 +56,17 @@ CREATE TABLE IF NOT EXISTS room_creations (
     creator_name TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS browser_sessions (
+    credential_hash BLOB PRIMARY KEY NOT NULL,
+    control_token TEXT NOT NULL,
+    player_id TEXT,
+    player_name TEXT,
+    encrypted_account_token BLOB,
+    room_code TEXT,
+    last_seen INTEGER NOT NULL,
+    last_active INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    CHECK ((player_id IS NULL) = (player_name IS NULL))
+);
+
 COMMIT;

@@ -37,7 +37,10 @@ public class Main {
         }
         try {
             var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
-            BrowserSessions sessions = new BrowserSessions(players, accountAccess);
+            String sessionKey = System.getenv("REGALIA_BROWSER_SESSION_KEY");
+            BrowserSessions sessions = sessionKey == null || sessionKey.isBlank()
+                    ? new BrowserSessions(players, accountAccess)
+                    : new BrowserSessions(players, accountAccess, database, sessionKey);
             RoomApiHandler api = new RoomApiHandler(get, enter, sessions, codec, matches);
             var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(players, players, players), sessions, codec);
             var createOnce = new CreateRoomOnceUseCase(repository);

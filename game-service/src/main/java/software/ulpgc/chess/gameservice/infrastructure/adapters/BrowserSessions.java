@@ -29,6 +29,10 @@ public final class BrowserSessions {
         this(players, accounts, clock, new InMemoryBrowserSessionStore());
     }
 
+    public BrowserSessions(PlayerIdentity players, AccountAccessUseCases accounts, SqliteDatabase database, String encryptionKey) {
+        this(players, accounts, Clock.systemUTC(), new SqliteBrowserSessionStore(database, encryptionKey));
+    }
+
     BrowserSessions(PlayerIdentity players, AccountAccessUseCases accounts, Clock clock, BrowserSessionStore store) {
         this.players = Objects.requireNonNull(players);
         this.accounts = Objects.requireNonNull(accounts);
@@ -53,7 +57,7 @@ public final class BrowserSessions {
 
     void acceptControlSession(Context context, Session session) {
         session.lastSeen = clock.millis();
-        store.save(session.snapshot());
+        saveSession(session);
         if (!session.credential.equals(readCookie(context, "regalia"))) setGuestCookie(context, session.credential);
     }
 
@@ -90,7 +94,7 @@ public final class BrowserSessions {
         SavedSession before = session.snapshot();
         resolvePlayer(context, session);
         SavedSession after = session.snapshot();
-        if (!after.equals(before)) store.save(after);
+        if (!after.equals(before)) saveSession(session);
     }
 
     void resolvePlayer(Context context, Session session) {
@@ -128,7 +132,7 @@ public final class BrowserSessions {
         session.code = samePlayer ? previous.code : null;
         session.accountToken = grant.token();
         markSessionActive(session);
-        store.replace(previous.credential, session.snapshot());
+        replaceSession(previous, session);
         setGuestCookie(context, session.credential);
         context.addHeader("Set-Cookie", "regalia-account=" + grant.token() + "; Path=/; HttpOnly; SameSite=Lax; Max-Age="
                 + maxAge + secureAttribute(context));
@@ -138,7 +142,7 @@ public final class BrowserSessions {
     Session discardAccount(Context context, Session previous) {
         Session session = new Session(UUID.randomUUID().toString());
         session.lastSeen = clock.millis();
-        store.replace(previous.credential, session.snapshot());
+        replaceSession(previous, session);
         setGuestCookie(context, session.credential);
         context.addHeader("Set-Cookie", "regalia-account=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + secureAttribute(context));
         return session;
@@ -149,19 +153,31 @@ public final class BrowserSessions {
     void selectRoom(Session session, User player, String code) {
         session.user = player;
         session.code = code;
-        store.save(session.snapshot());
+        saveSession(session);
     }
 
     void clearRoomSelection(Session session) {
         session.code = null;
         markSessionActive(session);
-        store.save(session.snapshot());
+        saveSession(session);
     }
 
     void updateSessionProfile(Session session, User profile) {
         session.user = profile;
         markSessionActive(session);
-        store.save(session.snapshot());
+        saveSession(session);
+    }
+
+    private void saveSession(Session session) {
+        String revision = UUID.randomUUID().toString();
+        store.save(session.snapshot(), revision);
+        session.revision = revision;
+    }
+
+    private void replaceSession(Session previous, Session session) {
+        String revision = UUID.randomUUID().toString();
+        store.replace(previous.snapshot(), session.snapshot(), revision);
+        session.revision = revision;
     }
 
     void markSessionActive(Session session) {
@@ -208,6 +224,7 @@ public final class BrowserSessions {
         private String code;
         private long lastSeen;
         private long lastActive;
+        private String revision;
 
         private Session(String credential) {
             this.credential = Objects.requireNonNull(credential);
@@ -222,10 +239,11 @@ public final class BrowserSessions {
             code = saved.code();
             lastSeen = saved.lastSeen();
             lastActive = saved.lastActive();
+            revision = saved.revision();
         }
 
         private SavedSession snapshot() {
-            return new SavedSession(credential, token, user, accountToken, code, lastSeen, lastActive);
+            return new SavedSession(credential, token, user, accountToken, code, lastSeen, lastActive, revision);
         }
 
         String token() { return token; }

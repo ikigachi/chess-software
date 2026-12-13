@@ -18,9 +18,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +38,7 @@ class DockerDeploymentIntegrationTest {
     private final String projectName = "regalia-test-" + UUID.randomUUID().toString().substring(0, 8);
     private final String coordinatorToken = UUID.randomUUID().toString();
     private final String gatewayToken = UUID.randomUUID().toString();
+    private final String sessionKey = generateBrowserSessionKey();
     private Path repositoryRoot;
     private Path logDirectory;
     private URI origin;
@@ -233,8 +236,8 @@ class DockerDeploymentIntegrationTest {
             assertEquals(restoredEntry.get("gameId"), savedGame.get("id"));
             assertEquals(before.get("room"), savedGame.get("room"));
             assertEquals(before.get("pieces"), savedGame.get("pieces"));
-            assertTrue(loadState(white).get("room").isJsonNull());
-            assertNotEquals(whiteToken, restored.get("token").getAsString());
+            assertEquals(before.get("room"), restored.get("room"));
+            assertEquals(whiteToken, restored.get("token").getAsString());
             String restoredToken = restored.get("token").getAsString();
             var reopened = joinRoom(white, code, restoredToken, "Returning Alice");
             assertEquals(before.get("room"), reopened.get("room"));
@@ -393,7 +396,7 @@ class DockerDeploymentIntegrationTest {
             recordMove(black, code, blackState.get("token").getAsString(), "e7", "e5");
 
             var challenge = readJsonResponse(send(anotherBrowser, "/api/session", "GET", null), 200);
-            readJsonResponse(sendJson(anotherBrowser, "/api/session", "POST", Map.of("token", challenge.get("token").getAsString(),
+            var otherAccount = readJsonResponse(sendJson(anotherBrowser, "/api/session", "POST", Map.of("token", challenge.get("token").getAsString(),
                     "username", username, "password", password)), 201);
             runCompose("up", "-d", "--no-deps", "--force-recreate", "register-service", "authentication-service", "game-service");
             awaitGameService();
@@ -401,6 +404,7 @@ class DockerDeploymentIntegrationTest {
             var restored = readJsonResponse(send(anotherBrowser, "/api/session", "GET", null), 200);
             assertTrue(restored.get("authenticated").getAsBoolean());
             assertEquals(playerId, restored.getAsJsonObject("viewer").get("id").getAsString());
+            assertEquals(otherAccount.get("token"), restored.get("token"));
             try (var guest = newBrowser()) {
                 loadState(guest);
                 var untrustedQuery = send(guest, "/api/matches?playerId=" + playerId, "GET", null);
@@ -464,6 +468,7 @@ class DockerDeploymentIntegrationTest {
         builder.environment().put("REGALIA_PORT", Integer.toString(origin.getPort()));
         builder.environment().put("REGALIA_MATCHES_TOKEN", coordinatorToken);
         builder.environment().put("REGALIA_GAME_GATEWAY_TOKEN", gatewayToken);
+        builder.environment().put("REGALIA_BROWSER_SESSION_KEY", sessionKey);
         Process process = builder.start();
         try {
             assertTrue(process.waitFor(5, TimeUnit.MINUTES), "Docker command timed out. See " + output);
@@ -472,6 +477,12 @@ class DockerDeploymentIntegrationTest {
             if (process.isAlive()) process.destroyForcibly();
         }
         return output;
+    }
+
+    private static String generateBrowserSessionKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return Base64.getEncoder().encodeToString(key);
     }
 
     private void awaitGameService() throws Exception {

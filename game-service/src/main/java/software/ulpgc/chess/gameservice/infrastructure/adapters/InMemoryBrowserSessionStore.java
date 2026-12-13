@@ -2,28 +2,33 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 final class InMemoryBrowserSessionStore implements BrowserSessionStore {
-    private static final int CAPACITY = 512;
     private final Map<String, SavedSession> sessions = new HashMap<>();
 
     @Override public synchronized Optional<SavedSession> find(String credential) {
         return Optional.ofNullable(sessions.get(credential));
     }
 
-    @Override public synchronized void save(SavedSession session) {
-        if (!sessions.containsKey(session.credential()) && sessions.size() >= CAPACITY)
+    @Override public synchronized void save(SavedSession session, String newRevision) {
+        if (!Objects.equals(revisionOf(session.credential()), session.revision())) throw new SessionChanged();
+        if (session.revision() == null && sessions.size() >= CAPACITY)
             throw new IllegalStateException("Too many local sessions");
-        sessions.put(session.credential(), session);
+        sessions.put(session.credential(), session.withRevision(newRevision));
     }
 
-    @Override public synchronized void replace(String previousCredential, SavedSession session) {
-        if (!sessions.containsKey(previousCredential) && !sessions.containsKey(session.credential())
-                && sessions.size() >= CAPACITY)
-            throw new IllegalStateException("Too many local sessions");
-        sessions.remove(previousCredential);
-        sessions.put(session.credential(), session);
+    @Override public synchronized void replace(SavedSession previous, SavedSession session, String newRevision) {
+        if (previous.revision() == null || !previous.revision().equals(revisionOf(previous.credential()))
+                || sessions.containsKey(session.credential())) throw new SessionChanged();
+        sessions.remove(previous.credential());
+        sessions.put(session.credential(), session.withRevision(newRevision));
+    }
+
+    private String revisionOf(String credential) {
+        SavedSession stored = sessions.get(credential);
+        return stored == null ? null : stored.revision();
     }
 
     @Override public synchronized void removeExpired(long latestExpiredActivity) {

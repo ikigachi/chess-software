@@ -23,6 +23,7 @@ services:
     environment:
       <<: *room-creation-tokens
       REGALIA_MATCHES_ORIGIN: "http://matches-service:8085"
+      REGALIA_BROWSER_SESSION_KEY: "${REGALIA_BROWSER_SESSION_KEY:-}"
     volumes:
       - rooms-data:/data
 
