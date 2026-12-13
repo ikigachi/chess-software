@@ -11,6 +11,7 @@
 
     <modules>
         <module>chess-core</module>
+        <module>consul-discovery</module>
         <module>player-service</module>
         <module>register-service</module>
         <module>authentication-service</module>

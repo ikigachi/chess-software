@@ -15,6 +15,11 @@
     <dependencies>
         <dependency>
             <groupId>software.ulpgc</groupId>
+            <artifactId>consul-discovery</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>software.ulpgc</groupId>
             <artifactId>register-service</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

@@ -97,8 +97,8 @@ Open [Regalia through NGINX](http://127.0.0.1:8080) after the services finish st
 
 Only NGINX publishes a host port, bound to `127.0.0.1`. The five Java services listen on `0.0.0.0` inside their containers and use Compose DNS. NGINX forwards `/api` and `/games` to game-service. Browser requests use those prefixes. The creation calls between game-service and matches-service use their private origins.
 
-Consul runs in development mode for this local deployment. Its [service definitions](infrastructure/consul/services.hcl)
-register one instance of each Java service and check `GET /health` every five seconds. Each route returns
+Consul runs in development mode for this local deployment. [Compose](compose.yaml) provides the JSON
+configuration that registers one instance of each Java service and checks `GET /health` every five seconds. Each route returns
 `204` when its HTTP server responds. These checks cover process availability. To see the current check
 results, query the Consul API from inside its container:
 
@@ -109,11 +109,16 @@ docker compose exec -T consul wget -qO- http://127.0.0.1:8500/v1/agent/checks
 ### Register replicas in Consul
 
 Use the [replica configuration](compose.replicas.yaml) to run two instances each of game-service
-and matches-service. Instances in each group share that service's SQLite volume. Both game instances
-use the same `REGALIA_BROWSER_SESSION_KEY` from the setup above. Consul registers each instance
-under its group name with a distinct ID and health check. NGINX discovers healthy instances through
-Consul DNS and uses them for browser game requests and calls between the two Java services. Its
-listeners on ports 8081 and 8085 are internal to the Compose network. The browser still uses port 8080.
+and matches-service. Instances in each group share that service's SQLite volume and the game instances
+use the same `REGALIA_BROWSER_SESSION_KEY` from the setup above. Each Java instance registers itself
+with Consul after its HTTP server starts. `REGALIA_CONSUL_URL` points to the internal Consul API.
+`REGALIA_CONSUL_INSTANCE` is the instance's unique Docker hostname and registration ID.
+If Consul loses the registration during a restart, the running services register themselves again.
+The replica configuration sets the Consul agent's network options in the startup command and
+uses `CONSUL_LOCAL_CONFIG` to limit DNS results to passing instances. Consul's API and DNS stay
+within the Compose network. NGINX discovers healthy instances through Consul DNS and uses them for
+browser game requests and calls between the two Java services. Its listeners on ports 8081 and 8085
+are internal to the Compose network. The browser still uses port 8080.
 
 ```powershell
 docker compose -f compose.yaml -f compose.replicas.yaml up --build -d
@@ -217,6 +222,9 @@ docker compose down
 │       │   ├── application/usecases/GetMatchUseCase.java
 │       │   └── infrastructure/adapters/
 │       └── test/java/software/ulpgc/chess/matchesservice/
+├── consul-discovery/
+│   ├── pom.xml
+│   └── src/main/java/software/ulpgc/chess/consuldiscovery/ConsulRegistration.java
 ├── chess-frontend/
 │   ├── pom.xml
 │   └── src/
@@ -460,7 +468,7 @@ Every protected request validates its actor before a room, move, profile or acco
 
 Game-service retains its port-based account cases and HTTP clients. Player-service's private `GET` and `PUT /players/current` validate the bearer token through authentication before loading or updating that player's profile. Registration's bearer-authenticated deactivation does the same; its private `GET /accounts/by-player/{playerId}` is a read-only association lookup. Account identifiers or guest credentials supplied in browser JSON are not forwarded as authority. The internal `/players`, `/accounts` and `/sessions` routes remain inaccessible through NGINX.
 
-Current-session names remain cached independently of the saved public profile. After login in another browser, `GET /api/profile` loads that profile without rewriting encounter names. Authenticated game access does not require a profile-service request on every poll. Browser-control activity is distinct from verified player activity: repeatedly loading a login challenge for an expired account cannot keep that player marked connected. With SQLite session storage enabled, each update checks its saved revision before writing. A stale copy cannot overwrite the current session. Multi-instance deployment and Consul-based routing remain pending.
+Current-session names remain cached independently of the saved public profile. After login in another browser, `GET /api/profile` loads that profile without rewriting encounter names. Authenticated game access does not require a profile-service request on every poll. Browser-control activity is distinct from verified player activity: repeatedly loading a login challenge for an expired account cannot keep that player marked connected. With SQLite session storage enabled, each update checks its saved revision before writing. A stale copy cannot overwrite the current session. The replica configuration shares this session storage across game-service instances and routes requests through Consul discovery.
 
 ### Using accounts in the browser
 
@@ -704,7 +712,6 @@ The history writer starts an immediate SQLite transaction before reading the cur
 two writers submit moves from the same position, the second checks the position after the first
 commits. A changed position or participant assignment returns `409`. A failed history write preserves
 the saved moves. Both ports currently share the same database.
-Running more game-service replicas still requires additional session and concurrency work.
 
 Examples checked by the current contracts:
 
@@ -788,13 +795,19 @@ node --test chess-frontend/src/test/javascript/*.test.mjs
 
 Ten creation checks cover lost acknowledgements for rooms and Stockfish duels, reload recovery, current CSRF tokens, actor changes, explicit discard, unavailable or malformed storage, cleanup failures, concurrent clicks and mismatched confirmations. Seven account checks cover control-session recovery, CSRF rotation shared with game writes, public request contracts, malformed metadata, expired access, lost acknowledgements and stale synchronization. Six profile checks cover profile responses without board data, explicit profile writes, separate encounter names, lost acknowledgements, rejected names and stale background responses. A separate temporary deployment with a discarded creation acknowledgement verified retry after reload, recovery of the same room code, explicit discard without deleting the saved room, reopening that room and the mobile layout. Browser checks also cover registration, wrong-password rejection, sign-out, sign-in from another cookie context, account deactivation observed by another session, saved board and history during access loss, authentication failure and recovery, desktop and 390-pixel mobile layouts, saving and reloading a profile, preserving an edited encounter name and historical participants, rejecting a blank name, recovering after a player-service restart and the mobile layout.
 
-With Docker running, enable the nine Java deployment checks:
+With Docker running, enable the eleven Java deployment checks:
 
 ```bash
 mvn -Dregalia.docker.tests=true test
 ```
 
 `DockerDeploymentIntegrationTest` in `chess-frontend` creates its own Compose project, selects a free local port, builds and starts the Compose deployment and checks the generated NGINX configuration. It checks Consul registration and the health status of a stopped and restarted service. It verifies markup, JavaScript MIME types, piece assets, separation of player text from the HTML document, browser cookies, room creation and joining, moves, profiles, historical names, `Location` and `Allow`, rejected requests and the 8192-byte body boundary. It recreates the player, game and matches containers for guest recovery, and the account and game containers for authenticated recovery. Both paths preserve the recorded participants, profile and moves and allow play to continue. The guest recovery check also verifies that both players recover the original catalog entry and can read the saved position and moves without joining the room. A stopped game service and a paused, unresponsive game service both produce JSON with status `503`; the frontend remains accessible. The test removes only its own containers and temporary data volumes, and leaves command logs under `chess-frontend/target/docker-check-*`. Its Java test dependencies are test-scoped; the frontend runtime remains HTML, CSS and JavaScript. Python is not required to build, run or verify this deployment.
+
+The replica check starts a temporary game-service instance while NGINX is running. It stops the two
+original game instances and reads the same browser session through the new instance. It then
+restarts Consul and waits for both groups to pass their health checks. It removes one registration
+from each group, checks that the running replicas register themselves again and creates a room
+through the same NGINX process.
 
 A manual walkthrough with a normal browser window and a private window also confirmed saved profiles, shared rooms, alternating turns, rejected moves, preserved historical participant names and continued play after restarting both Java services. Stopping and starting the game service preserved the recorded moves and allowed the players to reopen their room.
 

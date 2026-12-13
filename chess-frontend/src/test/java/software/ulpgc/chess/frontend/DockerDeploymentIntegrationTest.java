@@ -89,11 +89,61 @@ class DockerDeploymentIntegrationTest {
         awaitConsulChecks(List.of("matches-service"), "passing");
     }
 
+    @Test void registersNewReplicasAndRecoversAfterRestartingConsulWithoutRestartingNginx() throws Exception {
+        var replicas = List.of("game-service", "game-service-replica", "matches-service", "matches-service-replica");
+        String extraGame = projectName + "-extra-game";
+        try {
+            runCompose(true, "up", "-d");
+            runCompose("exec", "-T", "nginx", "nginx", "-t");
+            awaitConsulChecks(replicas, "passing");
+            awaitGameService();
+            String nginx = nginxStartIdentity();
+            try (var browser = newBrowser()) {
+                var viewer = loadState(browser).get("viewer");
+                runCompose(true, "run", "-d", "--rm", "--no-deps", "--name", extraGame,
+                        "-e", "REGALIA_CONSUL_INSTANCE=" + extraGame, "game-service");
+                try {
+                    awaitConsulChecks(List.of(extraGame), "passing");
+                    runCompose(true, "stop", "game-service", "game-service-replica");
+                    assertEquals(viewer, awaitProxyRead(browser, "/api/state").get("viewer"));
+                    runCompose(true, "start", "game-service", "game-service-replica");
+                    awaitConsulChecks(replicas, "passing");
+
+                    runCompose("restart", "consul");
+                    awaitConsulChecks(replicas, "passing");
+                    awaitConsulChecks(List.of(extraGame), "passing");
+
+                    runCompose("exec", "-T", "consul", "sh", "-c",
+                            "consul services deregister -id=game-service-replica && "
+                                    + "consul services deregister -id=matches-service-replica");
+                    awaitConsulChecks(replicas, "passing");
+                    var state = awaitProxyRead(browser, "/api/state");
+                    assertEquals(viewer, state.get("viewer"));
+                    var creation = Map.of("name", "Replica test", "code", "REPL01",
+                            "operationKey", UUID.randomUUID().toString(), "token", state.get("token").getAsString());
+                    readJsonResponse(awaitCoordinatedCreation(browser, creation), 201);
+                    assertEquals(nginx, nginxStartIdentity());
+                } finally {
+                    runDocker(List.of("docker", "stop", extraGame));
+                }
+            }
+        } finally {
+            runCompose("up", "-d", "--remove-orphans");
+            awaitGameService();
+            awaitAuthenticationService();
+        }
+    }
+
+    private String nginxStartIdentity() throws Exception {
+        return Files.readString(runCompose("exec", "-T", "nginx", "sh", "-c",
+                "hostname && awk '{ print $22 }' /proc/1/stat")).strip();
+    }
+
     private void awaitConsulChecks(List<String> services, String status) throws Exception {
         long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         do {
-            Path output = runCompose("exec", "-T", "consul", "wget", "-qO-",
-                    "http://127.0.0.1:8500/v1/agent/checks");
+            Path output = runCompose("exec", "-T", "consul", "sh", "-c",
+                    "wget -qO- -T 3 http://127.0.0.1:8500/v1/agent/checks || printf '{}'");
             var checks = JsonParser.parseString(Files.readString(output)).getAsJsonObject();
             if (services.stream().allMatch(service -> {
                 var check = checks.getAsJsonObject("service:" + service);
@@ -224,10 +274,9 @@ class DockerDeploymentIntegrationTest {
             assertEquals(updated.get("profile"), after.get("viewer"));
 
             runCompose("up", "-d", "--no-deps", "--force-recreate", "player-service", "game-service", "matches-service");
-            awaitGameService();
-            var restored = loadState(white);
+            var restored = awaitProxyRead(white, "/api/state");
             assertEquals(updated.get("profile"), restored.get("viewer"));
-            var restoredBlack = loadState(black);
+            var restoredBlack = awaitProxyRead(black, "/api/state");
             assertEquals(blackState.get("viewer").getAsJsonObject().get("id"), restoredBlack.getAsJsonObject("viewer").get("id"));
             var restoredEntry = awaitSavedMatch(white);
             assertEquals(historyEntry, restoredEntry);
@@ -399,12 +448,12 @@ class DockerDeploymentIntegrationTest {
             var otherAccount = readJsonResponse(sendJson(anotherBrowser, "/api/session", "POST", Map.of("token", challenge.get("token").getAsString(),
                     "username", username, "password", password)), 201);
             runCompose("up", "-d", "--no-deps", "--force-recreate", "register-service", "authentication-service", "game-service");
-            awaitGameService();
             awaitAuthenticationService();
-            var restored = readJsonResponse(send(anotherBrowser, "/api/session", "GET", null), 200);
+            var restored = awaitProxyRead(anotherBrowser, "/api/session");
             assertTrue(restored.get("authenticated").getAsBoolean());
             assertEquals(playerId, restored.getAsJsonObject("viewer").get("id").getAsString());
             assertEquals(otherAccount.get("token"), restored.get("token"));
+            assertEquals(token, awaitProxyRead(white, "/api/session").get("token").getAsString());
             try (var guest = newBrowser()) {
                 loadState(guest);
                 var untrustedQuery = send(guest, "/api/matches?playerId=" + playerId, "GET", null);
@@ -459,9 +508,18 @@ class DockerDeploymentIntegrationTest {
     }
 
     private Path runCompose(String... arguments) throws Exception {
+        return runCompose(false, arguments);
+    }
+
+    private Path runCompose(boolean withReplicas, String... arguments) throws Exception {
         List<String> command = new ArrayList<>(List.of("docker", "compose", "-f",
                 repositoryRoot.resolve("compose.yaml").toString(), "-p", projectName));
+        if (withReplicas) command.addAll(List.of("-f", repositoryRoot.resolve("compose.replicas.yaml").toString()));
         command.addAll(List.of(arguments));
+        return runDocker(command);
+    }
+
+    private Path runDocker(List<String> command) throws Exception {
         Path output = logDirectory.resolve("command-" + ++commandNumber + ".log");
         var builder = new ProcessBuilder(command).directory(repositoryRoot.toFile())
                 .redirectErrorStream(true).redirectOutput(output.toFile());
@@ -496,6 +554,16 @@ class DockerDeploymentIntegrationTest {
             }
         }
         fail("The Docker game service did not become available. See " + logDirectory);
+    }
+
+    private JsonObject awaitProxyRead(HttpClient browser, String path) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
+        HttpResponse<String> response = send(browser, path, "GET", null);
+        while (response.statusCode() == 503 && System.nanoTime() < deadline) {
+            Thread.sleep(200);
+            response = send(browser, path, "GET", null);
+        }
+        return readJsonResponse(response, 200);
     }
 
     private HttpResponse<String> awaitCoordinatedCreation(HttpClient browser, Map<String, String> creation) throws Exception {

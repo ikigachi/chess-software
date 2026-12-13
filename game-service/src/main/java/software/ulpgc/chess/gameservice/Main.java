@@ -1,5 +1,6 @@
 package software.ulpgc.chess.gameservice;
 
+import software.ulpgc.chess.consuldiscovery.ConsulRegistration;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
@@ -57,13 +58,16 @@ public class Main {
             GameHttpServer server = new GameHttpServer(port, api,
                     new GameApiHandler(create, createOnce, get, move, sessions, codec, matches, duels, gameQuery), profiles,
                     new BrowserAccountApiHandler(accountAccess, sessions), roomCommands, gameCommands, history);
+            ConsulRegistration consul;
             try {
                 server.start(args.length > 3 ? args[3] : "127.0.0.1");
+                consul = ConsulRegistration.startIfConfigured("game-service", port);
             } catch (Exception exception) {
                 server.close();
                 throw exception;
             }
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                if (consul != null) consul.close();
                 server.close();
                 players.close();
                 accountServices.close();

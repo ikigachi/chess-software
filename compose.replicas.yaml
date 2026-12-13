@@ -3,29 +3,40 @@ services:
     environment: &replicated-game-environment
       REGALIA_BROWSER_SESSION_KEY: "${REGALIA_BROWSER_SESSION_KEY:?Set REGALIA_BROWSER_SESSION_KEY for replicas}"
       REGALIA_MATCHES_ORIGIN: "http://nginx:8085"
+      REGALIA_CONSUL_URL: "http://consul:8500"
+      REGALIA_CONSUL_INSTANCE: "game-service"
 
   game-service-replica:
     extends:
       file: compose.yaml
       service: game-service
-    environment: *replicated-game-environment
+    environment:
+      <<: *replicated-game-environment
+      REGALIA_CONSUL_INSTANCE: "game-service-replica"
     depends_on:
       - game-service
 
   matches-service:
     command: &replicated-matches-arguments ["8085", "http://nginx:8081", "0.0.0.0", "/data/matches.sqlite"]
+    environment: &replicated-matches-environment
+      REGALIA_CONSUL_URL: "http://consul:8500"
+      REGALIA_CONSUL_INSTANCE: "matches-service"
 
   matches-service-replica:
     extends:
       file: compose.yaml
       service: matches-service
     command: *replicated-matches-arguments
+    environment:
+      <<: *replicated-matches-environment
+      REGALIA_CONSUL_INSTANCE: "matches-service-replica"
     depends_on:
       - matches-service
 
   consul:
-    volumes:
-      - ./infrastructure/consul/replicas.hcl:/consul/config/replicas.hcl:ro
+    command: ["agent", "-dev", "-client=0.0.0.0", "-recursor=127.0.0.11"]
+    environment:
+      CONSUL_LOCAL_CONFIG: '{"dns_config":{"only_passing":true}}'
 
   nginx:
     depends_on:

@@ -4,6 +4,10 @@
 !chess-core/pom.xml
 !chess-core/src/
 !chess-core/src/**
+!consul-discovery/
+!consul-discovery/pom.xml
+!consul-discovery/src/
+!consul-discovery/src/**
 !player-service/
 !player-service/pom.xml
 !player-service/src/

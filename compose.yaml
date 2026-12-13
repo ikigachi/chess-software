@@ -59,8 +59,35 @@ services:
   consul:
     image: hashicorp/consul:1.22.7@sha256:a230dcea0bb107bd7958a912d1429fb7f9d399637de7ffb814b34412b9e8c543
     command: ["agent", "-dev", "-client=127.0.0.1"]
-    volumes:
-      - ./infrastructure/consul/services.hcl:/consul/config/services.hcl:ro
+    configs:
+      - source: consul-common-services
+        target: /consul/config/services.json
+    environment:
+      CONSUL_LOCAL_CONFIG: |
+        {
+          "services": [
+            {
+              "name": "game-service",
+              "address": "game-service",
+              "port": 8081,
+              "check": {
+                "http": "http://game-service:8081/health",
+                "interval": "5s",
+                "timeout": "2s"
+              }
+            },
+            {
+              "name": "matches-service",
+              "address": "matches-service",
+              "port": 8085,
+              "check": {
+                "http": "http://matches-service:8085/health",
+                "interval": "5s",
+                "timeout": "2s"
+              }
+            }
+          ]
+        }
 
   nginx:
     image: nginx:1.30.6-alpine@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
@@ -82,3 +109,41 @@ volumes:
   rooms-data:
   accounts-data:
   matches-data:
+
+configs:
+  consul-common-services:
+    content: |
+      {
+        "services": [
+          {
+            "name": "player-service",
+            "address": "player-service",
+            "port": 8082,
+            "check": {
+              "http": "http://player-service:8082/health",
+              "interval": "5s",
+              "timeout": "2s"
+            }
+          },
+          {
+            "name": "register-service",
+            "address": "register-service",
+            "port": 8083,
+            "check": {
+              "http": "http://register-service:8083/health",
+              "interval": "5s",
+              "timeout": "2s"
+            }
+          },
+          {
+            "name": "authentication-service",
+            "address": "authentication-service",
+            "port": 8084,
+            "check": {
+              "http": "http://authentication-service:8084/health",
+              "interval": "5s",
+              "timeout": "2s"
+            }
+          }
+        ]
+      }

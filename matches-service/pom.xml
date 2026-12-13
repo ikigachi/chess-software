@@ -12,6 +12,11 @@
     <dependencies>
         <dependency>
             <groupId>software.ulpgc</groupId>
+            <artifactId>consul-discovery</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>software.ulpgc</groupId>
             <artifactId>chess-core</artifactId>
             <version>${project.version}</version>
         </dependency>

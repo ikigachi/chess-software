@@ -1,5 +1,6 @@
 package software.ulpgc.chess.matchesservice;
 
+import software.ulpgc.chess.consuldiscovery.ConsulRegistration;
 import software.ulpgc.chess.matchesservice.application.usecases.CreateMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.EnterMatchUseCase;
 import software.ulpgc.chess.matchesservice.application.usecases.GetMatchUseCase;
@@ -35,13 +36,16 @@ public final class Main {
             var queries = gatewayToken == null ? null : new InternalMatchQueriesHandler(gatewayToken,
                     new ListPlayerMatchesUseCase(catalog), catalog);
             var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler, queries);
+            ConsulRegistration consul;
             try {
                 server.start(args.length > 2 ? args[2] : "127.0.0.1");
+                consul = ConsulRegistration.startIfConfigured("matches-service", port);
             } catch (RuntimeException exception) {
                 server.close();
                 throw exception;
             }
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                if (consul != null) consul.close();
                 server.close();
                 games.close();
                 if (commands != null) commands.close();
