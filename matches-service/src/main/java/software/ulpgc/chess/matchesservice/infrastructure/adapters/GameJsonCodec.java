@@ -12,15 +12,18 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Locale;
-import java.util.UUID;
 
 final class GameJsonCodec {
     private final Gson gson = new GsonBuilder().setStrictness(Strictness.STRICT).create();
 
     String writeCreationRequest(MatchCreation reservation) {
         User creator = reservation.creator();
-        return gson.toJson(new CreationRequest(reservation.operationKey(), reservation.code(),
-                creator.id(), creator.name(), reservation.requestedGameId()));
+        return gson.toJson(new CreationRequest(reservation.operationKey(), reservation.code(), creator.id(), creator.name()));
+    }
+
+    String writeCoordinatedGameRequest(MatchCreation reservation) {
+        User creator = reservation.creator();
+        return gson.toJson(new CoordinatedGameRequest(reservation.operationKey(), creator.id(), reservation.code(), creator.name()));
     }
 
     String writeEntryRequest(String code, User player) {
@@ -111,6 +114,7 @@ final class GameJsonCodec {
         return value.getAsString();
     }
 
-    private record CreationRequest(String operationKey, String code, String playerId, String name, UUID gameId) {}
+    private record CreationRequest(String operationKey, String code, String playerId, String name) {}
+    private record CoordinatedGameRequest(String operationKey, String whiteId, String roomCode, String whiteName) {}
     private record EntryRequest(String code, String playerId, String name) {}
 }

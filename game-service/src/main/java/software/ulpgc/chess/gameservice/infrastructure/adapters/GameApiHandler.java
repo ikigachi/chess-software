@@ -102,19 +102,19 @@ public final class GameApiHandler {
             }
 
             String gameId = matches.createOnce(request.operationKey(), creation.code(), creation.user());
+            Room room;
+            try { room = gameQuery.readConfirmedRoom(creation.code()); }
+            catch (IllegalArgumentException exception) { throw new IllegalStateException("The confirmed room is unavailable.", exception); }
             synchronized (roomLock) {
-                showCoordinatedRoom(context, request.token(), creation, gameId);
+                showCoordinatedRoom(context, request.token(), creation, gameId, room);
             }
         } catch (RoomCreationConflictException exception) {
             error(context, 409, exception.getMessage());
         }
     }
 
-    private void showCoordinatedRoom(Context context, String token, CreationSession creation, String gameId) {
+    private void showCoordinatedRoom(Context context, String token, CreationSession creation, String gameId, Room room) {
         var session = sessions.verifyRoomSelection(context, creation.session(), token, creation.user(), creation.previousCode(), creation.code());
-        Room room;
-        try { room = get.execute(creation.code()); }
-        catch (IllegalArgumentException exception) { throw new IllegalStateException("The confirmed room is unavailable.", exception); }
         if (!room.game().id().equals(gameId) || !room.white().equals(creation.user()))
             throw new IllegalStateException("The saved room does not match the confirmed creation.");
         showCreatedRoom(context, session, creation.user(), room);

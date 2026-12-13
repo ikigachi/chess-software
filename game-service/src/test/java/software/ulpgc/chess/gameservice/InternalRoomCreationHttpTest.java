@@ -59,10 +59,11 @@ class InternalRoomCreationHttpTest {
                 (credential, name) -> new User("visitor", name)), sessions, codec);
         var browserAccounts = new BrowserAccountApiHandler(access, sessions);
         var coordinator = new CoordinatorRequests(TOKEN, codec);
+        var roomCommands = new InternalRoomCommandsHandler(coordinator, createOnce, codec, null, code -> CREATED_AT);
         server = enabled ? new GameHttpServer(0, rooms, games, profiles, browserAccounts,
-                new InternalRoomCommandsHandler(coordinator, createOnce, codec, null, code -> CREATED_AT),
+                roomCommands,
                 new InternalGameCommandsHandler(coordinator, codec, new SqliteRoomRepository(database),
-                        new SqliteGameCreationStore(database)), null)
+                        new SqliteGameCreationStore(database), roomCommands), null)
                 : new GameHttpServer(0, rooms, games, profiles, browserAccounts);
         server.start();
     }
@@ -200,6 +201,9 @@ class InternalRoomCreationHttpTest {
         String path = "/internal/games/" + GAME_ID;
         assertEquals(401, putGame(GAME_ID, GAME_REQUEST, null).statusCode());
         assertEquals(400, putGame(GAME_ID, "{\"whiteId\":\"white\"}", TOKEN).statusCode());
+        assertEquals(400, putGame(GAME_ID, """
+                {"operationKey":"game-operation","whiteId":"white","roomCode":null}
+                """, TOKEN).statusCode());
         assertEquals(400, putGame("ROOM01", GAME_REQUEST, TOKEN).statusCode());
         var saved = new SqliteRoomRepository(database);
         assertTrue(saved.findByGameId(GAME_ID).isEmpty());

@@ -32,13 +32,21 @@ public final class InternalRoomCommandsHandler {
     public void create(Context context) throws IOException {
         var request = readRoomCommand(context);
         if (request == null) return;
-        if (request.code() == null || !request.code().matches("[A-Z0-9_-]{1,30}"))
-            throw new IllegalArgumentException("Use a canonical room code of 1-30 uppercase letters, digits, hyphens or underscores.");
         String gameId = request.gameId();
         if (gameId != null) CoordinatorRequests.requireGameUuid(gameId);
-        User creator = new User(request.playerId(), request.name());
+        createRoom(context, request.code(), request.operationKey(), request.playerId(), request.name(), gameId);
+    }
+
+    void createCoordinatedRoom(Context context, String gameId, RoomJsonCodec.InternalGameCommand request) {
+        createRoom(context, request.roomCode(), request.operationKey(), request.whiteId(), request.whiteName(), gameId);
+    }
+
+    private void createRoom(Context context, String code, String operationKey, String playerId, String name, String gameId) {
+        if (code == null || !code.matches("[A-Z0-9_-]{1,30}"))
+            throw new IllegalArgumentException("Use a canonical room code of 1-30 uppercase letters, digits, hyphens or underscores.");
+        User creator = new User(playerId, name);
         try {
-            var room = create.execute(request.operationKey(), request.code(), creator, gameId == null ? request.code() : gameId);
+            var room = create.execute(operationKey, code, creator, gameId == null ? code : gameId);
             context.header("Location", "/games/" + room.code());
             HttpResponses.json(context, 201, codec.createdRoom(room, roomDates.createdAt(room.code())));
         } catch (RoomCreationConflictException exception) {

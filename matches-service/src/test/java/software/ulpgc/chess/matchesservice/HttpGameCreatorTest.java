@@ -23,7 +23,7 @@ class HttpGameCreatorTest {
     @Test void aSuccessStatusWithAFalseOrMalformedConfirmationDoesNotCompleteCreation() {
         var reservation = MatchCreation.pending("creation-1", "ABC123", creator);
         var body = new AtomicReference<String>();
-        var source = Javalin.create(config -> config.routes.post("/internal/rooms",
+        var source = Javalin.create(config -> config.routes.put("/internal/games/" + reservation.requestedGameId(),
                 context -> context.status(201).contentType("application/json").result(body.get()))).start("127.0.0.1", 0);
         try (var games = new HttpGameCommands(originOf(source), COORDINATOR_TOKEN)) {
             var codec = new RoomJsonCodec();
@@ -44,11 +44,11 @@ class HttpGameCreatorTest {
         var redirects = new AtomicInteger();
         var status = new AtomicInteger(503);
         var source = Javalin.create(config -> {
-            config.routes.post("/internal/rooms", context -> {
+            config.routes.put("/internal/games/" + reservation.requestedGameId(), context -> {
                 requests.incrementAndGet();
                 context.status(status.get()).header("Location", "/unexpected");
             });
-            config.routes.post("/unexpected", context -> redirects.incrementAndGet());
+            config.routes.put("/unexpected", context -> redirects.incrementAndGet());
         }).start("127.0.0.1", 0);
         try (var games = new HttpGameCommands(originOf(source), COORDINATOR_TOKEN)) {
             assertThrows(IllegalStateException.class, () -> games.createOnce(reservation));

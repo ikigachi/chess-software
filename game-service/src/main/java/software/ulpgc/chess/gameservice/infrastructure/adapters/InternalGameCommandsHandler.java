@@ -16,13 +16,15 @@ public final class InternalGameCommandsHandler {
     private final RoomJsonCodec codec;
     private final GameById games;
     private final GameCreationStore creations;
+    private final InternalRoomCommandsHandler rooms;
 
     public InternalGameCommandsHandler(CoordinatorRequests requests, RoomJsonCodec codec,
-                                       GameById games, GameCreationStore creations) {
+                                       GameById games, GameCreationStore creations, InternalRoomCommandsHandler rooms) {
         this.requests = Objects.requireNonNull(requests);
         this.codec = Objects.requireNonNull(codec);
         this.games = Objects.requireNonNull(games);
         this.creations = Objects.requireNonNull(creations);
+        this.rooms = Objects.requireNonNull(rooms);
     }
 
     void create(Context context) throws IOException {
@@ -30,6 +32,10 @@ public final class InternalGameCommandsHandler {
         if (body == null) return;
         String gameId = CoordinatorRequests.requireGameUuid(context.pathParam("gameId"));
         var request = codec.parseInternalGameCommand(body);
+        if (request.roomCode() != null) {
+            rooms.createCoordinatedRoom(context, gameId, request);
+            return;
+        }
         try {
             var game = creations.createOnce(new GameCreation(request.operationKey(), gameId, request.whiteId()));
             context.header("Location", "/internal/games/" + gameId);

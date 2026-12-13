@@ -26,7 +26,10 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
     }
 
     @Override public RecordedMatch createOnce(MatchCreation reservation) {
-        byte[] response = sendCommand("/internal/rooms", codec.writeCreationRequest(reservation), 201);
+        byte[] response = reservation.requestedGameId() == null
+                ? sendCommand("POST", "/internal/rooms", codec.writeCreationRequest(reservation), 201)
+                : sendCommand("PUT", "/internal/games/" + reservation.requestedGameId(),
+                codec.writeCoordinatedGameRequest(reservation), 201);
         RecordedMatch match;
         try {
             match = codec.readCreatedMatch(response);
@@ -39,7 +42,7 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
     }
 
     @Override public RecordedMatch enter(String code, User player) {
-        byte[] response = sendCommand("/internal/rooms/participants", codec.writeEntryRequest(code, player), 200);
+        byte[] response = sendCommand("POST", "/internal/rooms/participants", codec.writeEntryRequest(code, player), 200);
         try {
             return codec.readRecordedMatch(response);
         } catch (IOException | JsonParseException | IllegalArgumentException | DateTimeException exception) {
@@ -47,12 +50,12 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
         }
     }
 
-    private byte[] sendCommand(String path, String json, int expectedStatus) {
+    private byte[] sendCommand(String method, String path, String json, int expectedStatus) {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         if (body.length > 8192) throw new IllegalArgumentException("Room request is too large.");
         var request = http.request(path)
                 .header("Authorization", authorization).header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+                .method(method, HttpRequest.BodyPublishers.ofByteArray(body)).build();
         try {
             var response = http.send(request);
             if (expectedStatus == 201 && response.statusCode() == 409) throw new CreationConflict();

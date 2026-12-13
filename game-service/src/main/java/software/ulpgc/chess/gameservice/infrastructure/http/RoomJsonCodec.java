@@ -47,7 +47,11 @@ public final class RoomJsonCodec {
 
     public InternalGameCommand parseInternalGameCommand(String json) {
         JsonObject fields = parseJsonObject(json);
-        return new InternalGameCommand(readOptionalString(fields, "operationKey"), readOptionalString(fields, "whiteId"));
+        String roomCode = readOptionalString(fields, "roomCode");
+        String whiteName = readOptionalString(fields, "whiteName");
+        if ((fields.has("roomCode") || fields.has("whiteName")) && (roomCode == null || whiteName == null))
+            throw new IllegalArgumentException("Coordinated creation requires a room code and White display name.");
+        return new InternalGameCommand(readOptionalString(fields, "operationKey"), readOptionalString(fields, "whiteId"), roomCode, whiteName);
     }
 
     public RoomEntryRequest parseRoomEntryRequest(String json) {
@@ -98,7 +102,7 @@ public final class RoomJsonCodec {
 
     public record CreateRequest(String name, String token, String operationKey, String code) {}
     public record InternalRoomCommand(String operationKey, String code, String playerId, String name, String gameId) {}
-    public record InternalGameCommand(String operationKey, String whiteId) {}
+    public record InternalGameCommand(String operationKey, String whiteId, String roomCode, String whiteName) {}
     public record RoomEntryRequest(String code, String name, String token) {}
     public record MoveRequest(String from, String to, String promotion, String token) {
         public Move toMove() {

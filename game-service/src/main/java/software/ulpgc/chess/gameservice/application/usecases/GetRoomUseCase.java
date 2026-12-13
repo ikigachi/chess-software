@@ -29,6 +29,11 @@ public class GetRoomUseCase {
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + code));
     }
 
+    public Room readConfirmedRoom(String code) {
+        return catalog == null ? execute(code) : findInCatalog(code)
+                .orElseThrow(() -> new IllegalStateException("The confirmed room is missing from the catalog."));
+    }
+
     private Optional<Room> findInCatalog(String code) {
         if (catalog == null || !code.matches("[A-Z0-9_-]{1,30}")) return Optional.empty();
         return catalog.findByCode(code).map(match -> {

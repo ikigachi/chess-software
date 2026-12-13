@@ -49,7 +49,8 @@ public class Main {
             var roomCommands = coordinator == null ? null
                     : new InternalRoomCommandsHandler(coordinator, createOnce, codec, enter, repository);
             var gameCommands = coordinator == null ? null
-                    : new InternalGameCommandsHandler(coordinator, codec, repository, new SqliteGameCreationStore(database));
+                    : new InternalGameCommandsHandler(coordinator, codec, repository, new SqliteGameCreationStore(database),
+                    roomCommands);
             var history = matches == null ? null : new MatchHistoryApiHandler(matches, sessions, codec);
             var gameQuery = matches == null ? get : new GetRoomUseCase(repository, matches, repository);
             String stockfishPath = System.getenv("REGALIA_STOCKFISH_PATH");

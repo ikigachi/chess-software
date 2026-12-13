@@ -272,7 +272,7 @@ Game-service verifies account sessions before protected operations and permits g
 
 ### Planned service boundaries
 
-This table records the target responsibility split. The five Java services run in Compose. Matches-service owns creation reservations and confirmed references for keyed requests. It forwards room entry to the service that currently owns the room and participants. Those data remain in game-service until the storage migration.
+This table records the target responsibility split. The five Java services run in Compose. Matches-service reserves the code and game UUID and owns the confirmed catalog entry for keyed requests. Game-service uses the catalog and the saved game by UUID to assemble the creation response. The local room record supports entry, session views and moves during the storage migration.
 
 | Component | Responsibility and data ownership |
 | --- | --- |
@@ -639,13 +639,15 @@ creates a standalone game from a lowercase UUID and a JSON body with
 `operationKey` and `whiteId`. It uses the same coordinator credential and request limits. SQLite registers
 the operation, game and White assignment in a single transaction. Success and identical retries return
 `201` with the current game and a `Location` pointing to its private read route. Reusing the key with a
-different request or the game ID with a different key returns `409`. The route creates neither a room
-nor a browser session. NGINX does not expose it. The existing browser creation flow still uses
-`POST /internal/rooms` through the coordinator.
+different request or the game ID with a different key returns `409`. For coordinated room creation,
+the request also includes `roomCode` and `whiteName`. Game-service uses its existing room transaction
+to keep entry and move operations available and returns the recorded room and creation time. The
+standalone form saves the game and White assignment. The route is private to the Compose network.
 
-The matches-service adapter `HttpGameCommands` implements the `GameCreator` port against the direct
-game-service origin. It sends the reserved operation key, room code, creator and requested game UUID
-in one request. It checks the returned room code, recorded White player and requested UUID before
+The matches-service adapter `HttpGameCommands` implements the `GameCreator` port against the configured
+game-service origin. It sends the reserved operation key, room code and creator to the URL for the
+requested UUID. Reservations without a UUID can still recover through `POST /internal/rooms`.
+It checks the returned room code, recorded White player and requested UUID before
 accepting the result. An HTTP `409` becomes a creation conflict. Other failures leave the outcome
 unconfirmed so the caller can retry with the same key and payload. Both game adapters share the JSON
 decoder and the HTTP response size and time limits.
@@ -663,8 +665,9 @@ and unavailable storage or an unconfirmed response from game-service returns `50
 to retry the same request. Invalid authentication returns `401`. Requests require JSON up to 8192
 bytes and produce a response with no browser cookies. In Compose, game-service sends the verified
 player identifier and room name through `HttpMatchesService`. It releases the room lock during the
-call so the coordinator can request the actual game. After confirmation it checks that the session
-and stored room still match before selecting the room and returning the public response.
+call so the coordinator can request the actual game. After confirmation, it loads the participants
+from the catalog and the game state by UUID, then verifies the session before selecting the room
+and returning the public response.
 
 The matches-service creation store uses the SQLite JDBC dependency and its own `match-schema.sql`.
 `SqliteMatchCreationStore` initializes `/data/matches.sqlite` in Compose. The optional fourth

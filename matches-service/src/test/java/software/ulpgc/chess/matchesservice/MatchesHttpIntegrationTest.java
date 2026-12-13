@@ -87,9 +87,10 @@ class MatchesHttpIntegrationTest {
         var profiles = new PlayerProfileApiHandler(new PlayerProfileUseCases(
                 credential -> { throw new AssertionError(); }, (credential, name) -> { throw new AssertionError(); }), sessions, codec);
         var coordinator = new CoordinatorRequests(COORDINATOR_TOKEN, codec);
+        var roomCommands = new InternalRoomCommandsHandler(coordinator, createOnce, codec, enter, repository);
         source = new GameHttpServer(0, rooms, handler, profiles, new BrowserAccountApiHandler(access, sessions),
-                new InternalRoomCommandsHandler(coordinator, createOnce, codec, enter, repository),
-                new InternalGameCommandsHandler(coordinator, codec, repository, new SqliteGameCreationStore(database)), null);
+                roomCommands, new InternalGameCommandsHandler(coordinator, codec, repository,
+                        new SqliteGameCreationStore(database), roomCommands), null);
         source.start();
         games = new HttpGameReader(source.uri(), COORDINATOR_TOKEN);
         matches = new MatchesHttpServer(0, matchQueries());
