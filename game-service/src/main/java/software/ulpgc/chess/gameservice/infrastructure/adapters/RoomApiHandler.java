@@ -56,13 +56,13 @@ public final class RoomApiHandler implements Handler {
 
         String gameId = matches.enter(code, player);
         synchronized (roomLock) {
-            sessions.verifyRoomSelection(context, session, fields.token(), player, previousCode, code);
+            var current = sessions.verifyRoomSelection(context, session, fields.token(), player, previousCode, code);
             Room room;
             try { room = get.execute(code); }
             catch (IllegalArgumentException exception) { throw new IllegalStateException("The joined room is unavailable.", exception); }
             if (!room.game().id().equals(gameId) || !room.hasPlayer(player))
                 throw new IllegalStateException("The saved room does not match the confirmed entry.");
-            showJoinedRoom(context, session, player, room);
+            showJoinedRoom(context, current, player, room);
         }
     }
 

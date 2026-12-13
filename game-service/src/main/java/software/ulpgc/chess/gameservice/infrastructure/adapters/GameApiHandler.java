@@ -111,13 +111,13 @@ public final class GameApiHandler {
     }
 
     private void showCoordinatedRoom(Context context, String token, CreationSession creation, String gameId) {
-        sessions.verifyRoomSelection(context, creation.session(), token, creation.user(), creation.previousCode(), creation.code());
+        var session = sessions.verifyRoomSelection(context, creation.session(), token, creation.user(), creation.previousCode(), creation.code());
         Room room;
         try { room = get.execute(creation.code()); }
         catch (IllegalArgumentException exception) { throw new IllegalStateException("The confirmed room is unavailable.", exception); }
         if (!room.game().id().equals(gameId) || !room.white().equals(creation.user()))
             throw new IllegalStateException("The saved room does not match the confirmed creation.");
-        showCreatedRoom(context, creation.session(), creation.user(), room);
+        showCreatedRoom(context, session, creation.user(), room);
     }
 
     private void showCreatedRoom(Context context, BrowserSessions.Session session, User user, Room room) {

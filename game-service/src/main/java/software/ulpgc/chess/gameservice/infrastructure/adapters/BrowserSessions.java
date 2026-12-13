@@ -5,15 +5,18 @@ import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.ports.AccountAuthentication;
 import software.ulpgc.chess.gameservice.application.ports.PlayerIdentity;
 import software.ulpgc.chess.gameservice.application.usecases.AccountAccessUseCases;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.BrowserSessionStore.SavedSession;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.*;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 
 public final class BrowserSessions {
     private static final long SESSION_TIMEOUT = Duration.ofHours(8).toMillis();
     private static final long PRESENCE_TIMEOUT = Duration.ofSeconds(15).toMillis();
-    private final Map<String, Session> sessions = new HashMap<>();
+    private final BrowserSessionStore store;
     private final PlayerIdentity players;
     private final AccountAccessUseCases accounts;
     private final Clock clock;
@@ -23,63 +26,71 @@ public final class BrowserSessions {
     }
 
     public BrowserSessions(PlayerIdentity players, AccountAccessUseCases accounts, Clock clock) {
+        this(players, accounts, clock, new InMemoryBrowserSessionStore());
+    }
+
+    BrowserSessions(PlayerIdentity players, AccountAccessUseCases accounts, Clock clock, BrowserSessionStore store) {
         this.players = Objects.requireNonNull(players);
         this.accounts = Objects.requireNonNull(accounts);
         this.clock = Objects.requireNonNull(clock);
+        this.store = Objects.requireNonNull(store);
     }
 
     Session getOrCreateSession(Context context) {
-        removeExpiredSessions();
-        String credential = readCookie(context, "regalia");
-        boolean issueCookie = !isCanonicalSessionCredential(credential);
-        if (issueCookie) credential = UUID.randomUUID().toString();
-        Session session = sessions.get(credential);
-        if (session == null) session = new Session(credential);
+        Session session = prepareControlSession(context);
         resolvePlayer(context, session);
         markSessionActive(session);
-        storeSession(session);
-        if (issueCookie) setGuestCookie(context, credential);
+        acceptControlSession(context, session);
         return session;
     }
 
     Session prepareControlSession(Context context) {
-        removeExpiredSessions();
-        String credential = readCookie(context, "regalia");
-        boolean issueCookie = !isCanonicalSessionCredential(credential);
-        if (issueCookie) credential = UUID.randomUUID().toString();
-        Session session = sessions.get(credential);
-        if (session == null) session = new Session(credential);
-        return session;
+        store.removeExpired(clock.millis() - SESSION_TIMEOUT);
+        String cookie = readCookie(context, "regalia");
+        String credential = isCanonicalSessionCredential(cookie) ? cookie : UUID.randomUUID().toString();
+        return store.find(credential).map(Session::new).orElseGet(() -> new Session(credential));
     }
 
     void acceptControlSession(Context context, Session session) {
-        storeSession(session);
+        session.lastSeen = clock.millis();
+        store.save(session.snapshot());
         if (!session.credential.equals(readCookie(context, "regalia"))) setGuestCookie(context, session.credential);
     }
 
     Optional<Session> findControlSession(Context context) {
         String credential = readCookie(context, "regalia");
-        Session session = credential == null ? null : sessions.get(credential);
-        return session == null || clock.millis() - session.lastSeen > SESSION_TIMEOUT ? Optional.empty() : Optional.of(session);
+        if (credential == null) return Optional.empty();
+        return store.find(credential)
+                .filter(session -> clock.millis() - session.lastSeen() <= SESSION_TIMEOUT)
+                .map(Session::new);
     }
 
     Optional<Session> findActiveSession(Context context) {
         Optional<Session> session = findControlSession(context);
-        session.ifPresent(value -> resolvePlayer(context, value));
+        session.ifPresent(value -> refreshStoredIdentity(context, value));
         return session;
     }
 
-    void verifyRoomSelection(Context context, Session expected, String token, User player, String previousCode, String targetCode) {
-        verifyActivePlayer(context, expected, token, player);
-        if (!Objects.equals(expected.code, previousCode) && !targetCode.equals(expected.code))
+    Session verifyRoomSelection(Context context, Session expected, String token, User player, String previousCode, String targetCode) {
+        Session current = verifyActivePlayer(context, expected, token, player);
+        if (!Objects.equals(current.code, previousCode) && !targetCode.equals(current.code))
             throw new IllegalStateException("The selected room changed during the request.");
+        return current;
     }
 
-    void verifyActivePlayer(Context context, Session expected, String token, User player) {
+    Session verifyActivePlayer(Context context, Session expected, String token, User player) {
         Session session = findControlSession(context).orElseThrow(SecurityException::new);
-        if (session != expected || !session.token.equals(token)) throw new SecurityException();
-        resolvePlayer(context, session);
+        if (!session.credential.equals(expected.credential) || !session.token.equals(token)) throw new SecurityException();
+        refreshStoredIdentity(context, session);
         if (!session.token.equals(token) || !session.user.id().equals(player.id())) throw new SecurityException();
+        return session;
+    }
+
+    private void refreshStoredIdentity(Context context, Session session) {
+        SavedSession before = session.snapshot();
+        resolvePlayer(context, session);
+        SavedSession after = session.snapshot();
+        if (!after.equals(before)) store.save(after);
     }
 
     void resolvePlayer(Context context, Session session) {
@@ -116,9 +127,8 @@ public final class BrowserSessions {
         session.user = new User(grant.identity().playerId(), samePlayer ? previous.user.name() : "Guest");
         session.code = samePlayer ? previous.code : null;
         session.accountToken = grant.token();
-        session.lastActive = clock.millis();
-        sessions.remove(previous.credential);
-        storeSession(session);
+        markSessionActive(session);
+        store.replace(previous.credential, session.snapshot());
         setGuestCookie(context, session.credential);
         context.addHeader("Set-Cookie", "regalia-account=" + grant.token() + "; Path=/; HttpOnly; SameSite=Lax; Max-Age="
                 + maxAge + secureAttribute(context));
@@ -127,8 +137,8 @@ public final class BrowserSessions {
 
     Session discardAccount(Context context, Session previous) {
         Session session = new Session(UUID.randomUUID().toString());
-        sessions.remove(previous.credential);
-        storeSession(session);
+        session.lastSeen = clock.millis();
+        store.replace(previous.credential, session.snapshot());
         setGuestCookie(context, session.credential);
         context.addHeader("Set-Cookie", "regalia-account=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + secureAttribute(context));
         return session;
@@ -139,16 +149,19 @@ public final class BrowserSessions {
     void selectRoom(Session session, User player, String code) {
         session.user = player;
         session.code = code;
+        store.save(session.snapshot());
     }
 
     void clearRoomSelection(Session session) {
         session.code = null;
         markSessionActive(session);
+        store.save(session.snapshot());
     }
 
     void updateSessionProfile(Session session, User profile) {
         session.user = profile;
         markSessionActive(session);
+        store.save(session.snapshot());
     }
 
     void markSessionActive(Session session) {
@@ -157,23 +170,7 @@ public final class BrowserSessions {
     }
 
     boolean isPresent(String code, User user) {
-        if (user == null) return false;
-        long now = clock.millis();
-        for (Session session : sessions.values())
-            if (session.user != null && code.equals(session.code) && user.id().equals(session.user.id())
-                    && now - session.lastActive < PRESENCE_TIMEOUT) return true;
-        return false;
-    }
-
-    private void removeExpiredSessions() {
-        sessions.values().removeIf(value -> clock.millis() - value.lastSeen > SESSION_TIMEOUT);
-    }
-
-    private void storeSession(Session session) {
-        if (!sessions.containsKey(session.credential) && sessions.size() >= 512)
-            throw new IllegalStateException("Too many local sessions");
-        session.lastSeen = clock.millis();
-        sessions.put(session.credential, session);
+        return user != null && store.isPresent(code, user.id(), clock.millis() - PRESENCE_TIMEOUT);
     }
 
     private void setGuestCookie(Context context, String credential) {
@@ -204,7 +201,7 @@ public final class BrowserSessions {
     }
 
     static final class Session {
-        private String token = UUID.randomUUID().toString();
+        private String token;
         private final String credential;
         private User user;
         private String accountToken;
@@ -212,7 +209,24 @@ public final class BrowserSessions {
         private long lastSeen;
         private long lastActive;
 
-        private Session(String credential) { this.credential = Objects.requireNonNull(credential); }
+        private Session(String credential) {
+            this.credential = Objects.requireNonNull(credential);
+            token = UUID.randomUUID().toString();
+        }
+
+        private Session(SavedSession saved) {
+            credential = saved.credential();
+            token = saved.token();
+            user = saved.user();
+            accountToken = saved.accountToken();
+            code = saved.code();
+            lastSeen = saved.lastSeen();
+            lastActive = saved.lastActive();
+        }
+
+        private SavedSession snapshot() {
+            return new SavedSession(credential, token, user, accountToken, code, lastSeen, lastActive);
+        }
 
         String token() { return token; }
         String credential() { return credential; }
