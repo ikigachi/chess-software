@@ -83,15 +83,25 @@ public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReade
                 return Optional.empty();
             }
             var match = stored.orElseThrow();
+            boolean usesGameUuid = hasStandaloneGame(connection, match.gameId());
             if (match.white().id().equals(player.id()))
-                return Optional.of(new EntryReservation(match.gameId(), match.white()));
+                return Optional.of(new EntryReservation(match, match.white(), usesGameUuid));
             if (match.hasPlayer(player))
-                return Optional.of(new EntryReservation(match.gameId(), match.black()));
+                return Optional.of(new EntryReservation(match, match.black(), usesGameUuid));
             if (match.black() != null) throw new IllegalArgumentException("Room is full");
             User reserved = reservedBlackPlayer(connection, code);
             if (!reserved.id().equals(player.id())) throw new IllegalArgumentException("Room is full");
-            return Optional.of(new EntryReservation(match.gameId(), reserved));
+            return Optional.of(new EntryReservation(match, reserved, usesGameUuid));
         });
+    }
+
+    private boolean hasStandaloneGame(Connection connection, String gameId) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT 1 FROM match_creations WHERE game_id = ? AND reserved_at IS NOT NULL")) {
+            query.setString(1, gameId);
+            try (var rows = query.executeQuery()) {
+                return rows.next();
+            }
+        }
     }
 
     private boolean isCreatingMatch(Connection connection, String code) throws SQLException {

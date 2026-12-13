@@ -23,7 +23,12 @@ final class GameJsonCodec {
 
     String writeCoordinatedGameRequest(MatchCreation reservation) {
         User creator = reservation.creator();
-        return gson.toJson(new CoordinatedGameRequest(reservation.operationKey(), creator.id(), reservation.code(), creator.name()));
+        String legacyName = reservation.reservedAt() == null ? creator.name() : null;
+        return gson.toJson(new CoordinatedGameRequest(reservation.operationKey(), creator.id(), reservation.code(), legacyName));
+    }
+
+    String writeBlackAssignment(RecordedMatch match, User player) {
+        return gson.toJson(new BlackAssignment(match.white().id(), player.id()));
     }
 
     String writeEntryRequest(String code, String gameId, User player) {
@@ -116,5 +121,6 @@ final class GameJsonCodec {
 
     private record CreationRequest(String operationKey, String code, String playerId, String name) {}
     private record CoordinatedGameRequest(String operationKey, String whiteId, String roomCode, String whiteName) {}
+    private record BlackAssignment(String whiteId, String blackId) {}
     private record EntryRequest(String code, String playerId, String name, String gameId) {}
 }

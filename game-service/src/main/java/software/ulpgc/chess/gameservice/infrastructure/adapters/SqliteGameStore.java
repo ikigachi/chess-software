@@ -6,6 +6,7 @@ import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Promotion;
 import software.ulpgc.chess.application.domain.model.Square;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -14,8 +15,22 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 final class SqliteGameStore {
+    static String roomCodeClaim(String code) {
+        return code == null ? null : UUID.nameUUIDFromBytes(code.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    boolean hasRoomCodeClaim(Connection connection, String code) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT 1 FROM game_room_code_claims WHERE code_claim = ?")) {
+            query.setString(1, roomCodeClaim(code));
+            try (var rows = query.executeQuery()) {
+                return rows.next();
+            }
+        }
+    }
+
     void registerGame(Connection connection, String gameId, String whiteId, String blackId) throws SQLException {
         try (var insert = connection.prepareStatement("INSERT INTO games (id) VALUES (?)")) {
             insert.setString(1, gameId);
@@ -41,14 +56,22 @@ final class SqliteGameStore {
     }
 
     void assignBlackSeat(Connection connection, String gameId, String whiteId, String blackId) throws SQLException {
+        if (!tryAssignBlackSeat(connection, gameId, whiteId, blackId, true) && findSeats(connection, gameId).isPresent())
+            throw new SQLException("The game seats do not match the stored room.");
+    }
+
+    boolean tryAssignBlackSeat(Connection connection, String gameId, String whiteId, String blackId, boolean allowRoomGame)
+            throws SQLException {
         try (var update = connection.prepareStatement("""
-                UPDATE game_seats SET black_id = ? WHERE game_id = ? AND white_id = ? AND black_id IS NULL
+                UPDATE game_seats SET black_id = ? WHERE game_id = ? AND white_id = ? AND white_id <> ? AND black_id IS NULL
+                AND (? OR EXISTS (SELECT 1 FROM game_creations WHERE game_creations.game_id = game_seats.game_id))
                 """)) {
             update.setString(1, blackId);
             update.setString(2, gameId);
             update.setString(3, whiteId);
-            if (update.executeUpdate() == 0 && findSeats(connection, gameId).isPresent())
-                throw new SQLException("The game seats do not match the stored room.");
+            update.setString(4, blackId);
+            update.setBoolean(5, allowRoomGame);
+            return update.executeUpdate() == 1;
         }
     }
 

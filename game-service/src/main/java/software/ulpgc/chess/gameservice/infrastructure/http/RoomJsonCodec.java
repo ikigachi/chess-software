@@ -49,9 +49,18 @@ public final class RoomJsonCodec {
         JsonObject fields = parseJsonObject(json);
         String roomCode = readOptionalString(fields, "roomCode");
         String whiteName = readOptionalString(fields, "whiteName");
-        if ((fields.has("roomCode") || fields.has("whiteName")) && (roomCode == null || whiteName == null))
-            throw new IllegalArgumentException("Coordinated creation requires a room code and White display name.");
+        if ((fields.has("roomCode") && roomCode == null) || (fields.has("whiteName") && (roomCode == null || whiteName == null)))
+            throw new IllegalArgumentException("Invalid room information in game creation.");
         return new InternalGameCommand(readOptionalString(fields, "operationKey"), readOptionalString(fields, "whiteId"), roomCode, whiteName);
+    }
+
+    public InternalSeatCommand parseInternalSeatCommand(String json) {
+        JsonObject fields = parseJsonObject(json);
+        String whiteId = readOptionalString(fields, "whiteId");
+        String blackId = readOptionalString(fields, "blackId");
+        if (whiteId == null || whiteId.isBlank() || blackId == null || blackId.isBlank() || whiteId.equals(blackId))
+            throw new IllegalArgumentException("Enter different White and Black player identifiers.");
+        return new InternalSeatCommand(whiteId, blackId);
     }
 
     public RoomEntryRequest parseRoomEntryRequest(String json) {
@@ -103,6 +112,7 @@ public final class RoomJsonCodec {
     public record CreateRequest(String name, String token, String operationKey, String code) {}
     public record InternalRoomCommand(String operationKey, String code, String playerId, String name, String gameId) {}
     public record InternalGameCommand(String operationKey, String whiteId, String roomCode, String whiteName) {}
+    public record InternalSeatCommand(String whiteId, String blackId) {}
     public record RoomEntryRequest(String code, String name, String token) {}
     public record MoveRequest(String from, String to, String promotion, String token) {
         public Move toMove() {

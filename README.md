@@ -270,9 +270,9 @@ The browser uses one web origin served by NGINX. The game and player services ru
 
 Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, matches-service coordinates keyed creation and room entry. For cataloged matches it decides who takes Black and records the confirmed assignment. Game-service stores the assignments needed for move validation and the ordered moves.
 
-### Planned service boundaries
+### Service boundaries
 
-This table records the target responsibility split. The five Java services run in Compose. Matches-service reserves the code and game UUID and owns the confirmed catalog entry for keyed requests. Game-service uses the catalog and the saved game by UUID for creation responses, entry responses and moves in coordinated rooms. The local room transaction still applies seat assignments during the storage migration.
+Matches-service owns the code, recorded participant names, date and game reference for new keyed rooms. Game-service saves the game, seat identifiers and moves by UUID. The five Java services run in Compose.
 
 | Component | Responsibility and data ownership |
 | --- | --- |
@@ -286,7 +286,7 @@ This table records the target responsibility split. The five Java services run i
 
 A participant record preserves the player identifier and display name used in that match. Account deactivation must end access while preserving recorded matches and moves. A display-name change must not rewrite the names recorded in earlier matches. Services identify the acting user from a verified session, rather than trusting a player identifier supplied by the frontend.
 
-Services communicate through HTTP and JSON using application ports and infrastructure adapters. Each service controls writes to its own data; registration and authentication share the account file but write different tables. Until room and game storage have been separated with failure handling in place, the existing room-and-move transaction stays in `game-service`. NGINX handles HTTP forwarding and frontend hosting. Direct API checks belong to their Java service modules; frontend files and gateway behavior are checked through the Docker deployment tests in `chess-frontend`.
+Services communicate through HTTP and JSON using application ports and infrastructure adapters. Registration and authentication share the account file and write different tables. Local rooms, earlier coordinated rooms and Stockfish duels retain their existing room storage. NGINX handles HTTP forwarding and frontend hosting. Direct API checks belong to their Java service modules and the Docker deployment tests in `chess-frontend` check the frontend and gateway.
 
 ### Backend hexagonal architecture
 
@@ -639,16 +639,17 @@ creates a standalone game from a lowercase UUID and a JSON body with
 `operationKey` and `whiteId`. It uses the same coordinator credential and request limits. SQLite registers
 the operation, game and White assignment in a single transaction. Success and identical retries return
 `201` with the current game and a `Location` pointing to its private read route. Reusing the key with a
-different request or the game ID with a different key returns `409`. For coordinated room creation,
-the request also includes `roomCode` and `whiteName`. Game-service uses its existing room transaction
-to keep entry and move operations available and returns the recorded room and creation time. The
-standalone form saves the game and White assignment. The route is private to the Compose network.
+different request or the game ID with a different key returns `409`. A new coordinated request includes
+`roomCode` so game-service can claim its fingerprint and reject collisions with local rooms. The
+claim and game are stored in the same transaction. Matches-service keeps the room code and display
+name in its own catalog. Requests with both `roomCode` and `whiteName` can still recover older
+reservations recorded by the local room transaction. The internal game routes use the private Compose network.
 
 The matches-service adapter `HttpGameCommands` implements the `GameCreator` port against the configured
-game-service origin. It sends the reserved operation key, room code and creator to the URL for the
-requested UUID. Reservations without a UUID can still recover through `POST /internal/rooms`.
-It checks the returned room code, recorded White player and requested UUID before
-accepting the result. An HTTP `409` becomes a creation conflict. Other failures leave the outcome
+game-service origin. For new reservations it sends the operation key, room code and White identifier
+to the requested UUID and checks the returned UUID and White identifier. Reservations without a UUID
+can still recover through `POST /internal/rooms`. Earlier reservations keep their original response
+contract. An HTTP `409` becomes a creation conflict. Other failures leave the outcome
 unconfirmed so the caller can retry with the same key and payload. Both game adapters share the JSON
 decoder and the HTTP response size and time limits.
 
@@ -672,7 +673,7 @@ and returning the public response.
 The matches-service creation store uses the SQLite JDBC dependency and its own `match-schema.sql`.
 `SqliteMatchCreationStore` initializes `/data/matches.sqlite` in Compose. The optional fourth
 matches-service argument supplies a path for direct execution, defaulting to `.regalia/matches.sqlite`.
-A new reservation records the operation key, unique room code, creator and a requested game UUID
+A new reservation records the operation key, unique room code, creator, creation time and requested game UUID
 before contacting game-service. It remains pending until that UUID is confirmed. Repeating the same
 reservation after a restart returns the stored request. Pending reservations created before the UUID
 field existed keep their original request format and can recover the game already created for them.
@@ -691,11 +692,13 @@ both credentials are configured. Its local keyed mode is available when that ori
 
 For room entry, game-service verifies the browser session and CSRF token before passing the player to
 `POST /internal/matches/participants`. For a waiting room in the catalog, matches-service reserves
-the Black seat in SQLite before asking game-service to apply the selected player's identifier to
-that game. The call to `POST /internal/rooms/participants` includes the expected game identifier
-and uses the private coordinator credential. Game-service checks the identifier and updates the
-local assignment used to validate moves. After confirmation, matches-service records Black and
-removes the reservation in one transaction. Other players cannot take a reserved or confirmed seat.
+the Black seat in SQLite before asking game-service to apply the selected player's identifier.
+For new coordinated rooms, `PUT /internal/games/{gameId}/black` checks the coordinator's credential,
+the expected White identifier and the game state. Game-service writes the Black identifier by UUID.
+Repeating that assignment returns the current game. A different Black identifier returns `409`.
+After confirmation, matches-service records Black and removes the reservation in one transaction.
+Other players cannot take a reserved or confirmed seat. Earlier and local rooms use the existing
+`POST /internal/rooms/participants` contract.
 
 A lost reply or failed confirmation returns `503` and keeps the reservation with the original
 display name. The same player can retry after a restart. A definitive entry rejection releases
@@ -707,8 +710,9 @@ then verifies the original session before selecting the room. `GET /api/state` u
 when available and can rebuild the selected room from the catalog and game by UUID. After a catalog
 lookup, it checks that the same player still has that room selected before sending the board.
 
-Room creation uses `RoomRepository` or `RoomCreationStore`. Taking the Black seat uses `BlackSeatWriter` to update the room
-and game assignments in one transaction. `GameHistoryWriter` saves turns from the expected game and its assigned player IDs.
+Local room creation uses `RoomRepository` or `RoomCreationStore`. Taking the Black seat in those
+rooms uses `BlackSeatWriter` to update the room and game assignments in one transaction.
+`GameHistoryWriter` saves turns from the expected game and its assigned player IDs.
 Both turn flows receive the current game and assigned player IDs. They check the moving player's ID
 against the seat for the current turn before applying chess rules. For coordinated rooms, the public
 move route resolves the room code through matches-service and reads the game and its seats by UUID.
@@ -736,34 +740,13 @@ Examples checked by the current contracts:
 
 `GameHttpIntegrationTest.movingUsesRoomMembershipRatherThanTheViewedRoomOrClaimedPlayerIdentity` checks the two-room cases. The existing room use-case, repository, profile and HTTP checks cover reopening, historical names, rejected writes and read-only game queries.
 
-### Planned ownership and extraction sequence
+### Storage ownership for new rooms
 
-The target owner of room codes, seats, participant snapshots, encounter creation time and the game reference is `matches-service`. `game-service` will own chess state, moves and result, and must have a verified assignment of the player identifier authorized for each color. `player-service` remains the profile owner. Until the extraction is implemented, the current `Room` aggregate and the room-and-move transaction remain together in `game-service`.
-
-The creation and entry contracts authenticate the gateway and the coordinator on their respective incoming requests. Public operations pass the player identifier resolved from the verified session. The coordinator uses the UUID creation route and reserves Black for cataloged rooms. Game-service still applies that assignment through its local room transaction. Reads must not trigger internal participant updates or acquire cross-service locks.
-
-The planned application-level operations at that boundary are:
-
-| Planned operation | Required input | Guarantee |
-| --- | --- | --- |
-| Create a game | Stable operation key, requested game identifier and the reserved White player identifier, from the trusted encounter coordinator | The same key and payload return the same game. A conflicting key or payload cannot replace an existing game or White assignment. |
-| Assign Black | Stable operation key, game identifier and the reserved Black player identifier, from the trusted encounter coordinator | White and Black must differ. Black is assigned once; replaying the same completed operation returns its outcome, while another player cannot replace the occupied seat. |
-| Read a game | Game identifier and the actor required by the eventual read policy | Return the game, assigned player identifiers, current state and ordered history without changing seats or recovering pending operations. |
-| Submit a move | Game identifier, server-verified acting player, move, expected move count and stable operation key | Check membership, turn, expected state and chess rules. A repeated completed operation returns its outcome; a conflicting state or payload is rejected without appending another move. |
-
-The current keyed public creation and optional internal room-creation route provide deduplication within
-the existing Room aggregate. The internal route accepts a game identifier independent of the room code.
-The coordinator allocates that identifier when it reserves a new room. The storage split, seat assignment
-and move deduplication remain part of the extraction.
-
-The migration must preserve these steps:
-
-1. Prepare separate room-coordination and game-access operations inside the current process, keeping the same transaction and behavior. No service may start writing another service's tables.
-2. Apply the ownership split to new rooms. Preserve the association between each new room code and game identifier, the names recorded when players take their seats, the creation time and the ordered moves.
-3. Before distributing creation or joining, implement stable operation keys, retry handling and a visible incomplete state when necessary. A retry with the same key and payload must return the same outcome; a conflicting payload must be rejected. Reserve a seat once, and never report a room as ready until its game and authorized participants agree.
-4. Verify failures after game creation, after seat reservation and after a write whose response is lost. A retry or explicit recovery must complete or report the incomplete operation without duplicate games, changed seats or lost moves. Queries stay read-only. Cut over to one writer per data set only after this behavior and a recovery procedure have been checked; retain the previous storage for recovery during the migration.
-
-These requirements cover the remaining extraction. Game-service still owns the room-and-move transaction and supplies the verified identity for coordinated creation.
+The catalog owns the room code, creation time and historical participants. Game-service owns the game,
+the seat identifiers used for turn validation and the ordered moves. When assembling a board, game-service
+checks that the catalog and game agree on both player identifiers. A temporarily unavailable catalog or
+an unconfirmed seat returns `503` for the affected room. Existing room records remain available for earlier
+rooms and local play. An uncertain move response can be checked against the board and ordered history.
 
 ## Incorporated idea
 
@@ -813,11 +796,11 @@ mvn -Dregalia.docker.tests=true test
 
 `DockerDeploymentIntegrationTest` in `chess-frontend` creates its own Compose project, selects a free local port, builds and starts the Compose deployment and checks the generated NGINX configuration. It checks Consul registration and the health status of a stopped and restarted service. It verifies markup, JavaScript MIME types, piece assets, separation of player text from the HTML document, browser cookies, room creation and joining, moves, profiles, historical names, `Location` and `Allow`, rejected requests and the 8192-byte body boundary. It recreates the player, game and matches containers for guest recovery, and the account and game containers for authenticated recovery. Both paths preserve the recorded participants, profile and moves and allow play to continue. The guest recovery check also verifies that both players recover the original catalog entry and can read the saved position and moves without joining the room. A stopped game service and a paused, unresponsive game service both produce JSON with status `503`; the frontend remains accessible. The test removes only its own containers and temporary data volumes, and leaves command logs under `chess-frontend/target/docker-check-*`. Its Java test dependencies are test-scoped; the frontend runtime remains HTML, CSS and JavaScript. Python is not required to build, run or verify this deployment.
 
-The replica check starts a temporary game-service instance while NGINX is running. It stops the two
-original game instances and reads the same browser session through the new instance. It then
-restarts Consul and waits for both groups to pass their health checks. It removes one registration
-from each group, checks that the running replicas register themselves again and creates a room
-through the same NGINX process.
+The replica check starts a game and then adds a temporary game-service instance while NGINX is running.
+It stops the two original game instances and one match instance. Both browsers recover the same room and
+its saved move, and the second player moves through the surviving instances. The check then restarts
+Consul, removes one registration from each group and verifies that the services register again.
+Retrying room creation recovers the original game and both moves through the same NGINX process.
 
 A manual walkthrough with a normal browser window and a private window also confirmed saved profiles, shared rooms, alternating turns, rejected moves, preserved historical participant names and continued play after restarting both Java services. Stopping and starting the game service preserved the recorded moves and allowed the players to reopen their room.
 

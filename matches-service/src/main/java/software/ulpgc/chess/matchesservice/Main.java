@@ -32,7 +32,7 @@ public final class Main {
             creations.initializeSchema();
             var catalog = new SqliteMatchCatalog(database);
             var handler = commands == null ? null : new InternalMatchCommandsHandler(gatewayToken,
-                    new CreateMatchUseCase(creations, commands), new EnterMatchUseCase(commands, catalog));
+                    new CreateMatchUseCase(creations, commands), new EnterMatchUseCase(commands, commands, catalog));
             var queries = gatewayToken == null ? null : new InternalMatchQueriesHandler(gatewayToken,
                     new ListPlayerMatchesUseCase(catalog), catalog);
             var server = new MatchesHttpServer(port, new GetMatchUseCase(games, catalog), handler, queries);

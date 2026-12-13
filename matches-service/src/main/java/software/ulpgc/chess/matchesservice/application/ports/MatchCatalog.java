@@ -10,5 +10,7 @@ public interface MatchCatalog {
     void releaseEntry(String code, User player);
     void record(RecordedMatch match);
 
-    record EntryReservation(String gameId, User player) {}
+    record EntryReservation(RecordedMatch match, User player, boolean usesGameUuid) {
+        public String gameId() { return match.gameId(); }
+    }
 }

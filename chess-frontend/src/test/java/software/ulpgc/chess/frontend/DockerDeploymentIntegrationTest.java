@@ -98,15 +98,30 @@ class DockerDeploymentIntegrationTest {
             awaitConsulChecks(replicas, "passing");
             awaitGameService();
             String nginx = nginxStartIdentity();
-            try (var browser = newBrowser()) {
+            try (var browser = newBrowser(); var opponent = newBrowser()) {
+                var session = loadState(browser);
+                String whiteToken = session.get("token").getAsString();
+                String blackToken = loadState(opponent).get("token").getAsString();
+                String code = "REPL01";
+                var creation = Map.of("name", "Replica test", "code", code,
+                        "operationKey", UUID.randomUUID().toString(), "token", whiteToken);
+                var created = readJsonResponse(awaitCoordinatedCreation(browser, creation), 201);
+                joinRoom(opponent, code, blackToken, "Replica opponent");
+                var firstTurn = recordMove(browser, code, whiteToken, "e2", "e4");
                 var viewer = loadState(browser).get("viewer");
                 runCompose(true, "run", "-d", "--rm", "--no-deps", "--name", extraGame,
                         "-e", "REGALIA_CONSUL_INSTANCE=" + extraGame, "game-service");
                 try {
                     awaitConsulChecks(List.of(extraGame), "passing");
-                    runCompose(true, "stop", "game-service", "game-service-replica");
-                    assertEquals(viewer, awaitProxyRead(browser, "/api/state").get("viewer"));
-                    runCompose(true, "start", "game-service", "game-service-replica");
+                    runCompose(true, "stop", "game-service", "game-service-replica", "matches-service");
+                    var recovered = awaitProxyRead(browser, "/api/state");
+                    assertEquals(viewer, recovered.get("viewer"));
+                    assertEquals(firstTurn.get("room"), recovered.get("room"));
+                    assertEquals(firstTurn.get("room"), awaitProxyRead(opponent, "/api/state").get("room"));
+                    var secondTurn = recordMove(opponent, code, blackToken, "e7", "e5");
+                    assertEquals(created.get("id"), secondTurn.get("id"));
+                    assertEquals(2, secondTurn.getAsJsonObject("room").getAsJsonArray("moves").size());
+                    runCompose(true, "start", "game-service", "game-service-replica", "matches-service");
                     awaitConsulChecks(replicas, "passing");
 
                     runCompose("restart", "consul");
@@ -119,9 +134,10 @@ class DockerDeploymentIntegrationTest {
                     awaitConsulChecks(replicas, "passing");
                     var state = awaitProxyRead(browser, "/api/state");
                     assertEquals(viewer, state.get("viewer"));
-                    var creation = Map.of("name", "Replica test", "code", "REPL01",
-                            "operationKey", UUID.randomUUID().toString(), "token", state.get("token").getAsString());
-                    readJsonResponse(awaitCoordinatedCreation(browser, creation), 201);
+                    assertEquals(secondTurn.get("room"), state.get("room"));
+                    var replay = readJsonResponse(awaitCoordinatedCreation(browser, creation), 201);
+                    assertEquals(created.get("id"), replay.get("id"));
+                    assertEquals(secondTurn.get("room"), replay.get("room"));
                     assertEquals(nginx, nginxStartIdentity());
                 } finally {
                     runDocker(List.of("docker", "stop", extraGame));
@@ -379,10 +395,10 @@ class DockerDeploymentIntegrationTest {
             readJsonResponse(sendJoin(black, code, "wrong", "Rejected guest"), 403);
             runCompose("stop", "matches-service");
             try {
-                readJsonResponse(send(white, "/games/" + code, "GET", null), 200);
+                readJsonResponse(send(white, "/games/" + code, "GET", null), 503);
                 readJsonResponse(sendJoin(black, code, blackToken, "First guest"), 503);
                 assertEquals(blackState, loadState(black));
-                assertTrue(loadState(white).getAsJsonObject("room").get("black").isJsonNull());
+                readJsonResponse(send(white, "/api/state", "GET", null), 503);
             } finally {
                 runCompose("start", "matches-service");
             }

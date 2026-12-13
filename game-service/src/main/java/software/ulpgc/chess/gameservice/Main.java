@@ -51,7 +51,7 @@ public class Main {
                     : new InternalRoomCommandsHandler(coordinator, createOnce, codec, enter, repository);
             var gameCommands = coordinator == null ? null
                     : new InternalGameCommandsHandler(coordinator, codec, repository, new SqliteGameCreationStore(database),
-                    roomCommands);
+                    repository, roomCommands);
             var history = matches == null ? null : new MatchHistoryApiHandler(matches, sessions, codec);
             String stockfishPath = System.getenv("REGALIA_STOCKFISH_PATH");
             var duels = stockfishPath == null || stockfishPath.isBlank() ? null

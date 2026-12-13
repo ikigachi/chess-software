@@ -4,6 +4,7 @@ import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.ports.BlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.ports.GameById;
+import software.ulpgc.chess.gameservice.application.ports.GameBlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationTime;
@@ -19,7 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public final class SqliteRoomRepository implements RoomRepository, RoomCreationStore, RoomCreationTime,
-        GameById, GameHistoryWriter, BlackSeatWriter {
+        GameById, GameHistoryWriter, BlackSeatWriter, GameBlackSeatWriter {
     private final SqliteDatabase database;
     private final SqliteGameStore games;
 
@@ -121,12 +122,14 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             try {
                 if (insertInitialRoom(connection, room)) registerGame(connection, room);
                 else {
+                    if (games.hasRoomCodeClaim(connection, room.code()))
+                        throw new RoomCreationConflictException("Room already exists: " + room.code());
                     updateRoomParticipants(connection, room);
                     games.updateSeats(connection, room.game().id(), room.white().id(), blackId(room));
                 }
                 games.saveMoves(connection, room.code(), room.game());
                 connection.commit();
-            } catch (SQLException exception) {
+            } catch (SQLException | RuntimeException exception) {
                 rollback(connection, exception);
                 throw exception;
             }
@@ -151,6 +154,28 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not save the Black seat.", exception);
+        }
+    }
+
+    @Override public Optional<GameWithSeats> assignBlackByGameId(String gameId, String whiteId, String blackId) {
+        try (var connection = database.openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                games.tryAssignBlackSeat(connection, gameId, whiteId, blackId, false);
+                var stored = readGameWithSeats(connection, gameId);
+                if (stored.isPresent()) {
+                    var game = stored.orElseThrow();
+                    if (!whiteId.equals(game.whiteId()) || !blackId.equals(game.blackId()))
+                        throw new GameBlackSeatWriter.Conflict();
+                }
+                connection.commit();
+                return stored;
+            } catch (SQLException | RuntimeException exception) {
+                rollback(connection, exception);
+                throw exception;
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not save the game seat assignment.", exception);
         }
     }
 
@@ -249,11 +274,13 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
                 INSERT INTO rooms (code, game_id, white_id, white_name, black_id, black_name)
                 SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM rooms WHERE game_id = ?)
                 AND NOT EXISTS (SELECT 1 FROM games WHERE id = ?)
+                AND NOT EXISTS (SELECT 1 FROM game_room_code_claims WHERE code_claim = ?)
                 ON CONFLICT(code) DO NOTHING
                 """)) {
             bindRoom(insert, room);
             insert.setString(7, room.game().id());
             insert.setString(8, room.game().id());
+            insert.setString(9, SqliteGameStore.roomCodeClaim(room.code()));
             return insert.executeUpdate() == 1;
         }
     }

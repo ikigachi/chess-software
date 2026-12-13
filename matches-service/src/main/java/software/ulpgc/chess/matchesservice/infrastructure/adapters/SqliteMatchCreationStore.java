@@ -13,6 +13,8 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -32,7 +34,7 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
             try (var connection = openConnection(); var statement = connection.createStatement()) {
                 statement.executeUpdate("BEGIN IMMEDIATE");
                 statement.executeUpdate(new String(schema.readAllBytes(), StandardCharsets.UTF_8));
-                initializeRequestedGameIds(statement);
+                initializeReservationColumns(connection, statement);
                 SqliteMatchCatalog.initializeSchema(connection);
                 statement.executeUpdate("COMMIT");
             }
@@ -41,26 +43,32 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
         }
     }
 
-    private void initializeRequestedGameIds(Statement statement) throws SQLException {
-        boolean columnExists;
-        try (var columns = statement.executeQuery("""
-                SELECT 1 FROM pragma_table_info('match_creations') WHERE name = 'requested_game_id'
-                """)) {
-            columnExists = columns.next();
-        }
-        if (!columnExists) statement.executeUpdate("ALTER TABLE match_creations ADD COLUMN requested_game_id TEXT");
+    private void initializeReservationColumns(Connection connection, Statement statement) throws SQLException {
+        ensureReservationColumn(connection, statement, "requested_game_id");
+        ensureReservationColumn(connection, statement, "reserved_at");
         statement.executeUpdate("""
                 CREATE UNIQUE INDEX IF NOT EXISTS match_creations_by_requested_game_id ON match_creations(requested_game_id)
                 """);
+    }
+
+    private void ensureReservationColumn(Connection connection, Statement statement, String name) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT 1 FROM pragma_table_info('match_creations') WHERE name = ?")) {
+            query.setString(1, name);
+            try (var columns = query.executeQuery()) {
+                if (columns.next()) return;
+            }
+        }
+        statement.executeUpdate("ALTER TABLE match_creations ADD COLUMN " + name + " TEXT");
     }
 
     @Override public MatchCreation reserve(String operationKey, String code, User creator) {
         MatchCreation request = MatchCreation.pending(operationKey, code, creator);
         return writeCreation(connection -> {
             try (var statement = connection.prepareStatement("""
-                    INSERT INTO match_creations (operation_key, code, creator_id, creator_name, requested_game_id)
-                    SELECT ?, ?, ?, ?, ?
+                    INSERT INTO match_creations (operation_key, code, creator_id, creator_name, requested_game_id, reserved_at)
+                    SELECT ?, ?, ?, ?, ?, ?
                     WHERE NOT EXISTS (SELECT 1 FROM rejected_match_creations WHERE operation_key = ?)
+                      AND NOT EXISTS (SELECT 1 FROM match_catalog WHERE code = ?)
                     ON CONFLICT DO NOTHING
                     """)) {
                 statement.setString(1, request.operationKey());
@@ -68,7 +76,9 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
                 statement.setString(3, request.creator().id());
                 statement.setString(4, request.creator().name());
                 statement.setString(5, request.requestedGameId().toString());
-                statement.setString(6, request.operationKey());
+                statement.setString(6, request.reservedAt().toString());
+                statement.setString(7, request.operationKey());
+                statement.setString(8, request.code());
                 statement.executeUpdate();
             }
             var reservation = findByOperationKey(connection, operationKey);
@@ -142,17 +152,19 @@ public final class SqliteMatchCreationStore implements MatchCreationStore {
 
     private Optional<MatchCreation> findByOperationKey(Connection connection, String operationKey) throws SQLException {
         try (var statement = connection.prepareStatement("""
-                SELECT code, creator_id, creator_name, requested_game_id, game_id FROM match_creations WHERE operation_key = ?
+                SELECT code, creator_id, creator_name, requested_game_id, game_id, reserved_at FROM match_creations WHERE operation_key = ?
                 """)) {
             statement.setString(1, operationKey);
             try (var result = statement.executeQuery()) {
                 if (!result.next()) return Optional.empty();
                 User creator = new User(result.getString("creator_id"), result.getString("creator_name"));
                 String requestedId = result.getString("requested_game_id");
+                String reservedAt = result.getString("reserved_at");
                 return Optional.of(new MatchCreation(operationKey, result.getString("code"), creator,
-                        requestedId == null ? null : UUID.fromString(requestedId), result.getString("game_id")));
+                        requestedId == null ? null : UUID.fromString(requestedId), result.getString("game_id"),
+                        reservedAt == null ? null : Instant.parse(reservedAt)));
             }
-        } catch (IllegalArgumentException exception) {
+        } catch (IllegalArgumentException | DateTimeException exception) {
             throw new SQLException("Stored match creation is invalid.", exception);
         }
     }

@@ -60,10 +60,11 @@ class InternalRoomCreationHttpTest {
         var browserAccounts = new BrowserAccountApiHandler(access, sessions);
         var coordinator = new CoordinatorRequests(TOKEN, codec);
         var roomCommands = new InternalRoomCommandsHandler(coordinator, createOnce, codec, null, code -> CREATED_AT);
+        var storedGames = new SqliteRoomRepository(database);
         server = enabled ? new GameHttpServer(0, rooms, games, profiles, browserAccounts,
                 roomCommands,
-                new InternalGameCommandsHandler(coordinator, codec, new SqliteRoomRepository(database),
-                        new SqliteGameCreationStore(database), roomCommands), null)
+                new InternalGameCommandsHandler(coordinator, codec, storedGames,
+                        new SqliteGameCreationStore(database), storedGames, roomCommands), null)
                 : new GameHttpServer(0, rooms, games, profiles, browserAccounts);
         server.start();
     }
@@ -234,6 +235,19 @@ class InternalRoomCreationHttpTest {
         assertEquals(409, putGame(GAME_ID, GAME_REQUEST.replace("\"white\"", "\"visitor\""), TOKEN).statusCode());
         assertEquals(409, putGame("edcd716e-7627-4e98-9ba9-cc180acfddcd", GAME_REQUEST, TOKEN).statusCode());
         assertEquals(expected, saved.findByGameId(GAME_ID).orElseThrow());
+
+        String assignment = """
+                {"whiteId":"white","blackId":"black"}
+                """;
+        assertEquals(401, putGame(GAME_ID + "/black", assignment, null).statusCode());
+        assertEquals(409, putGame(GAME_ID + "/black", assignment.replace("\"white\"", "\"wrong\""), TOKEN).statusCode());
+        assertEquals(expected, saved.findByGameId(GAME_ID).orElseThrow());
+        var assigned = putGame(GAME_ID + "/black", assignment, TOKEN);
+        assertEquals(200, assigned.statusCode());
+        assertEquals(assigned.body(), putGame(GAME_ID + "/black", assignment, TOKEN).body());
+        assertEquals(409, putGame(GAME_ID + "/black", assignment.replace("\"black\"", "\"another\""), TOKEN).statusCode());
+        assertEquals("black", saved.findByGameId(GAME_ID).orElseThrow().blackId());
+        assertTrue(saved.findByCode("ROOM01").isEmpty());
     }
 
     @Test void failedSeatInsertRollsBackGameCreationAndAllowsRetry() throws Exception {

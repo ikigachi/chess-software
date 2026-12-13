@@ -21,6 +21,7 @@ public final class GameHttpServer implements AutoCloseable {
     private static final String MATCH_HISTORY_PATH = "/api/matches";
     private static final String INTERNAL_ROOM_ENTRY_PATH = "/internal/rooms/participants";
     private static final String INTERNAL_GAME_PATH = "/internal/games/{gameId}";
+    private static final String INTERNAL_BLACK_SEAT_PATH = INTERNAL_GAME_PATH + "/black";
     private final Javalin server;
     private final int port;
 
@@ -72,6 +73,7 @@ public final class GameHttpServer implements AutoCloseable {
             if (gameCommands != null) {
                 config.routes.get(INTERNAL_GAME_PATH, gameCommands::read);
                 config.routes.put(INTERNAL_GAME_PATH, gameCommands::create);
+                config.routes.put(INTERNAL_BLACK_SEAT_PATH, gameCommands::assignBlack);
             }
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     games.error(context, 404, ApiMessages.NOT_FOUND));
@@ -84,7 +86,8 @@ public final class GameHttpServer implements AutoCloseable {
                 if (context.path().equals("/api/accounts/current") || context.path().equals(ROOM_VIEW_PATH)) allowed = "DELETE";
                 if (context.path().equals("/internal/rooms") || context.path().equals(INTERNAL_ROOM_ENTRY_PATH)
                         || context.path().equals(ROOM_ENTRY_PATH)) allowed = "POST";
-                if (gameCommands != null && context.path().startsWith("/internal/games/")) allowed = "GET, PUT";
+                if (gameCommands != null && context.path().startsWith("/internal/games/"))
+                    allowed = context.path().endsWith("/black") ? "PUT" : "GET, PUT";
                 context.header("Allow", allowed);
                 games.error(context, 405, ApiMessages.METHOD_NOT_ALLOWED);
             });

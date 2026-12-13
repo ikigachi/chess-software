@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS game_creations (
     white_id TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS game_room_code_claims (
+    code_claim TEXT NOT NULL PRIMARY KEY,
+    game_id TEXT NOT NULL UNIQUE REFERENCES games(id)
+);
+
 CREATE TABLE IF NOT EXISTS moves (
     room_code TEXT NOT NULL REFERENCES rooms(code),
     ply INTEGER NOT NULL CHECK (ply > 0),
