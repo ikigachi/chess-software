@@ -22,10 +22,22 @@ public final class EnterMatchUseCase {
         String normalized = code.strip().toUpperCase(Locale.ROOT);
         if (normalized.length() > 30) throw new IllegalArgumentException("The room code is too long.");
         if (player == null) throw new IllegalArgumentException("Enter the player.");
-        RecordedMatch room = games.enter(normalized, player);
+        var reservation = catalog.reserveEntry(normalized, player).orElse(null);
+        RecordedMatch room;
+        try {
+            room = reservation == null
+                    ? games.enter(normalized, null, player)
+                    : games.enter(normalized, reservation.gameId(), reservation.player());
+        } catch (GameRoomEntry.EntryRejected rejected) {
+            if (reservation != null) catalog.releaseEntry(normalized, reservation.player());
+            throw rejected;
+        }
         if (room == null || !normalized.equals(room.code()) || !room.hasPlayer(player))
             throw new IllegalStateException("The game response does not confirm room entry.");
+        if (reservation != null && !reservation.gameId().equals(room.gameId()))
+            throw new IllegalStateException("The game response belongs to a different match.");
         catalog.record(room);
         return room;
     }
+
 }

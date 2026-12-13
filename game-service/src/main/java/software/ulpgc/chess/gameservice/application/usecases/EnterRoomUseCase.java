@@ -15,7 +15,20 @@ public final class EnterRoomUseCase {
     }
 
     public Room execute(String code, User user) {
+        return execute(code, user, null);
+    }
+
+    public Room execute(String code, User user, String expectedGameId) {
         Room room = get.execute(code);
-        return room.hasPlayer(user) ? room : join.execute(code, user);
+        if (expectedGameId != null && !expectedGameId.equals(room.game().id()))
+            throw new IllegalStateException("The room belongs to a different game.");
+        if (room.hasPlayer(user)) return room;
+        try {
+            return join.execute(code, user);
+        } catch (IllegalArgumentException rejection) {
+            Room current = get.execute(code);
+            if (current.game().id().equals(room.game().id()) && current.hasPlayer(user)) return current;
+            throw rejection;
+        }
     }
 }

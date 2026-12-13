@@ -37,6 +37,7 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -571,6 +572,35 @@ class MatchesHttpIntegrationTest {
                 assertEquals("Recorded Bob", match.getString("black_name"));
                 assertEquals("2025-03-04 05:06:07", match.getString("created_at"));
             }
+        }
+    }
+
+    @Test void reservesBlackAcrossCoordinatorRestartsBeforeGameServiceConfirmsEntry() {
+        var waiting = Room.create("JOIN02", MATCH_CREATOR);
+        repository.save(waiting);
+        recordMatch(waiting, repository.createdAt(waiting.code()));
+        var player = new User("opponent", "Recorded Bob");
+        var attempts = new AtomicInteger();
+        try (var commands = new HttpGameCommands(source.uri(), COORDINATOR_TOKEN)) {
+            var catalog = new SqliteMatchCatalog(creationDatabasePath());
+            var enter = new EnterMatchUseCase((code, gameId, black) -> {
+                attempts.incrementAndGet();
+                assertEquals(waiting.game().id(), gameId);
+                assertEquals(player, black);
+                throw new IllegalStateException("Game service unavailable.");
+            }, catalog);
+            assertThrows(IllegalStateException.class, () -> enter.execute(waiting.code(), player));
+            assertNull(catalog.findByCode(waiting.code()).orElseThrow().black());
+            assertEquals(waiting, repository.findByCode(waiting.code()).orElseThrow());
+            assertThrows(IllegalArgumentException.class, () -> enter.execute(waiting.code(), new User("other", "Other")));
+            assertEquals(1, attempts.get());
+
+            var reopenedCatalog = new SqliteMatchCatalog(creationDatabasePath());
+            var recovered = new EnterMatchUseCase(commands, reopenedCatalog)
+                    .execute(waiting.code(), new User(player.id(), "Changed profile"));
+            assertEquals(player, recovered.black());
+            assertEquals(recovered, reopenedCatalog.findByCode(waiting.code()).orElseThrow());
+            assertEquals(player, repository.findByCode(waiting.code()).orElseThrow().black());
         }
     }
 

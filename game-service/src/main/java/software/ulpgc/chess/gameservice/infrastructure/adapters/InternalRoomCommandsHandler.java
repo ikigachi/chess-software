@@ -62,7 +62,7 @@ public final class InternalRoomCommandsHandler {
         var player = new User(request.playerId(), request.name());
         var code = codec.normalizeRoomCode(request.code());
         var createdAt = roomDates.createdAt(code);
-        var room = enter.execute(code, player);
+        var room = enter.execute(code, player, request.gameId());
         HttpResponses.json(context, 200, codec.recordedMatch(room, createdAt));
     }
 

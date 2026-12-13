@@ -41,18 +41,83 @@ public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReade
     }
 
     @Override public Optional<RecordedMatch> findByCode(String code) {
-        try (var connection = DriverManager.getConnection(url);
-             var statement = connection.prepareStatement("""
-                     SELECT code, game_id, white_id, white_name, black_id, black_name, created_at
-                     FROM match_catalog WHERE code = ?
-                     """)) {
+        try (var connection = DriverManager.getConnection(url)) {
+            return findByCode(connection, code);
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not read the match catalog.", exception);
+        }
+    }
+
+    private Optional<RecordedMatch> findByCode(Connection connection, String code) throws SQLException {
+        try (var statement = connection.prepareStatement("""
+                SELECT code, game_id, white_id, white_name, black_id, black_name, created_at
+                FROM match_catalog WHERE code = ?
+                """)) {
             statement.setString(1, code);
             try (var row = statement.executeQuery()) {
                 if (!row.next()) return Optional.empty();
                 return Optional.of(readMatch(row));
             }
-        } catch (SQLException | DateTimeException | IllegalArgumentException exception) {
-            throw new IllegalStateException("Could not read the match catalog.", exception);
+        } catch (DateTimeException | IllegalArgumentException exception) {
+            throw new SQLException("The stored match is invalid.", exception);
+        }
+    }
+
+    @Override public Optional<EntryReservation> reserveEntry(String code, User player) {
+        return write(connection -> {
+            try (var insert = connection.prepareStatement("""
+                    INSERT INTO match_black_reservations (code, player_id, player_name)
+                    SELECT code, ?, ? FROM match_catalog WHERE code = ? AND black_id IS NULL AND white_id <> ?
+                    ON CONFLICT(code) DO NOTHING
+                    """)) {
+                insert.setString(1, player.id());
+                insert.setString(2, player.name());
+                insert.setString(3, code);
+                insert.setString(4, player.id());
+                insert.executeUpdate();
+            }
+            var stored = findByCode(connection, code);
+            if (stored.isEmpty()) {
+                if (isCreatingMatch(connection, code))
+                    throw new IllegalStateException("The match creation is still pending.");
+                return Optional.empty();
+            }
+            var match = stored.orElseThrow();
+            if (match.white().id().equals(player.id()))
+                return Optional.of(new EntryReservation(match.gameId(), match.white()));
+            if (match.hasPlayer(player))
+                return Optional.of(new EntryReservation(match.gameId(), match.black()));
+            if (match.black() != null) throw new IllegalArgumentException("Room is full");
+            User reserved = reservedBlackPlayer(connection, code);
+            if (!reserved.id().equals(player.id())) throw new IllegalArgumentException("Room is full");
+            return Optional.of(new EntryReservation(match.gameId(), reserved));
+        });
+    }
+
+    private boolean isCreatingMatch(Connection connection, String code) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT 1 FROM match_creations WHERE code = ? AND game_id IS NULL")) {
+            query.setString(1, code);
+            try (var rows = query.executeQuery()) {
+                return rows.next();
+            }
+        }
+    }
+
+    private User reservedBlackPlayer(Connection connection, String code) throws SQLException {
+        try (var query = connection.prepareStatement("SELECT player_id, player_name FROM match_black_reservations WHERE code = ?")) {
+            query.setString(1, code);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("The Black reservation is missing.");
+                return new User(rows.getString("player_id"), rows.getString("player_name"));
+            }
+        }
+    }
+
+    @Override public void releaseEntry(String code, User player) {
+        try (var connection = DriverManager.getConnection(url)) {
+            deleteReservation(connection, code, player.id());
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not release the Black reservation.", exception);
         }
     }
 
@@ -85,11 +150,10 @@ public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReade
     }
 
     @Override public void record(RecordedMatch match) {
-        try (var connection = DriverManager.getConnection(url)) {
+        write(connection -> {
             record(connection, match);
-        } catch (SQLException exception) {
-            throw new IllegalStateException("Could not save the match catalog entry.", exception);
-        }
+            return null;
+        });
     }
 
     static void record(Connection connection, RecordedMatch match) throws SQLException {
@@ -105,6 +169,8 @@ public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReade
                          AND match_catalog.created_at = excluded.created_at
                          AND (match_catalog.black_id IS NULL OR excluded.black_id IS NULL
                              OR (match_catalog.black_id = excluded.black_id AND match_catalog.black_name = excluded.black_name))
+                         AND NOT EXISTS (SELECT 1 FROM match_black_reservations
+                             WHERE code = excluded.code AND player_id <> excluded.black_id)
                      """)) {
             statement.setString(1, match.code());
             statement.setString(2, match.gameId());
@@ -115,5 +181,36 @@ public final class SqliteMatchCatalog implements MatchCatalog, MatchCatalogReade
             statement.setString(7, SQLITE_TIMESTAMP.format(match.createdAt()));
             if (statement.executeUpdate() == 0) throw new IllegalStateException("Saved match differs from the game service: " + match.code());
         }
+        if (match.black() != null) deleteReservation(connection, match.code(), match.black().id());
+    }
+
+    private static void deleteReservation(Connection connection, String code, String playerId) throws SQLException {
+        try (var delete = connection.prepareStatement("DELETE FROM match_black_reservations WHERE code = ? AND player_id = ?")) {
+            delete.setString(1, code);
+            delete.setString(2, playerId);
+            delete.executeUpdate();
+        }
+    }
+
+    private <T> T write(CatalogWrite<T> operation) {
+        try (var connection = DriverManager.getConnection(url)) {
+            connection.setAutoCommit(false);
+            try {
+                T result = operation.execute(connection);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException exception) {
+                try { connection.rollback(); }
+                catch (SQLException failure) { exception.addSuppressed(failure); }
+                throw exception;
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not write the match catalog.", exception);
+        }
+    }
+
+    @FunctionalInterface
+    private interface CatalogWrite<T> {
+        T execute(Connection connection) throws SQLException;
     }
 }

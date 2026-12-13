@@ -26,8 +26,8 @@ final class GameJsonCodec {
         return gson.toJson(new CoordinatedGameRequest(reservation.operationKey(), creator.id(), reservation.code(), creator.name()));
     }
 
-    String writeEntryRequest(String code, User player) {
-        return gson.toJson(new EntryRequest(code, player.id(), player.name()));
+    String writeEntryRequest(String code, String gameId, User player) {
+        return gson.toJson(new EntryRequest(code, player.id(), player.name(), gameId));
     }
 
     String readErrorMessage(byte[] body) throws IOException {
@@ -116,5 +116,5 @@ final class GameJsonCodec {
 
     private record CreationRequest(String operationKey, String code, String playerId, String name) {}
     private record CoordinatedGameRequest(String operationKey, String whiteId, String roomCode, String whiteName) {}
-    private record EntryRequest(String code, String playerId, String name) {}
+    private record EntryRequest(String code, String playerId, String name, String gameId) {}
 }

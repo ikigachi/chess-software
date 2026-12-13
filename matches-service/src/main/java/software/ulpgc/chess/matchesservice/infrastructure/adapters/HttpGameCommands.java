@@ -41,8 +41,9 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
         return match;
     }
 
-    @Override public RecordedMatch enter(String code, User player) {
-        byte[] response = sendCommand("POST", "/internal/rooms/participants", codec.writeEntryRequest(code, player), 200);
+    @Override public RecordedMatch enter(String code, String expectedGameId, User player) {
+        byte[] response = sendCommand("POST", "/internal/rooms/participants",
+                codec.writeEntryRequest(code, expectedGameId, player), 200);
         try {
             return codec.readRecordedMatch(response);
         } catch (IOException | JsonParseException | IllegalArgumentException | DateTimeException exception) {
@@ -60,7 +61,7 @@ public final class HttpGameCommands implements GameCreator, GameRoomEntry, AutoC
             var response = http.send(request);
             if (expectedStatus == 201 && response.statusCode() == 409) throw new CreationConflict();
             if (expectedStatus == 200 && response.statusCode() == 400)
-                throw new IllegalArgumentException(codec.readErrorMessage(response.body()));
+                throw new EntryRejected(codec.readErrorMessage(response.body()));
             if (response.statusCode() != expectedStatus) throw new IOException("Game request returned HTTP " + response.statusCode() + ".");
             return response.body();
         } catch (IOException | JsonParseException exception) {

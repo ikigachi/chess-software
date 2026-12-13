@@ -268,7 +268,7 @@ flowchart LR
 
 The browser uses one web origin served by NGINX. The game and player services run in separate Java processes using Javalin, with one container per service in Compose. When opening a session, the game service obtains its guest-player identity through the `PlayerIdentity` port and its HTTP adapter. The game service persists rooms in SQLite and can persist browser sessions in the same database. The player service persists profile identifiers and names in a separate SQLite file and volume. Browser cookies let the original players reopen a saved room after restarting the services.
 
-Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, matches-service coordinates keyed creation and browser room entry and records both in its room catalog. Game-service stores the authoritative participants and movements in the room database.
+Game-service verifies account sessions before protected operations and permits guest access while that player has no account. In Compose, matches-service coordinates keyed creation and room entry. For cataloged matches it decides who takes Black and records the confirmed assignment. Game-service stores the assignments needed for move validation and the ordered moves.
 
 ### Planned service boundaries
 
@@ -690,18 +690,19 @@ For direct Java runs, game-service delegates keyed requests when `REGALIA_MATCHE
 both credentials are configured. Its local keyed mode is available when that origin is unset.
 
 For room entry, game-service verifies the browser session and CSRF token before passing the player to
-`POST /internal/matches/participants`. Matches-service authorizes the caller and requests entry at
-`POST /internal/rooms/participants`. Both calls use the existing private service credentials. The
-current room owner assigns Black while holding the room lock. Re-entry by either recorded participant
-returns the saved room without changing its participants or moves. A full or missing room returns
-`400`. A dependency failure returns `503`. The browser selects the room after game-service validates
-the confirmation and checks that the original session still applies. Without the matches-service origin,
-the public participant route uses the local entry use case.
+`POST /internal/matches/participants`. For a waiting room in the catalog, matches-service reserves
+the Black seat in SQLite before asking game-service to apply the selected player's identifier to
+that game. The call to `POST /internal/rooms/participants` includes the expected game identifier
+and uses the private coordinator credential. Game-service checks the identifier and updates the
+local assignment used to validate moves. After confirmation, matches-service records Black and
+removes the reservation in one transaction. Other players cannot take a reserved or confirmed seat.
 
-After game-service confirms entry, matches-service records the game reference, the original creation
-time and the saved participant names. If a catalog entry already exists for a waiting room, the join
-fills its Black seat. A late reply cannot erase that seat. If the catalog write fails, the caller
-receives `503` and can repeat the join as the same player to finish recording it.
+A lost reply or failed confirmation returns `503` and keeps the reservation with the original
+display name. The same player can retry after a restart. A definitive entry rejection releases
+that player's reservation. Re-entry preserves the participants and movements, and a full or missing
+room returns `400`. For rooms outside the catalog, matches-service records the result of the existing
+game-service entry flow. Without the matches-service origin, the public route uses the local entry
+use case. The browser selects the room after game-service checks that the original session still applies.
 
 Room creation uses `RoomRepository` or `RoomCreationStore`. Taking the Black seat uses `BlackSeatWriter` to update the room
 and game assignments in one transaction. `GameHistoryWriter` saves turns from the expected game and its assigned player IDs.
@@ -733,7 +734,7 @@ Examples checked by the current contracts:
 
 The target owner of room codes, seats, participant snapshots, encounter creation time and the game reference is `matches-service`. `game-service` will own chess state, moves and result, and must have a verified assignment of the player identifier authorized for each color. `player-service` remains the profile owner. Until the extraction is implemented, the current `Room` aggregate and the room-and-move transaction remain together in `game-service`.
 
-Participant assignment in a future game-service boundary will be an authenticated internal operation. The creation contracts authenticate the gateway and the coordinator on their respective incoming requests. Public creation passes the player identifier resolved from the verified session. The standalone creation route uses `GameCreationStore`. Switching the coordinator to that route and assigning Black independently remain pending. Reads must not trigger internal participant updates or acquire cross-service locks.
+The creation and entry contracts authenticate the gateway and the coordinator on their respective incoming requests. Public operations pass the player identifier resolved from the verified session. The coordinator uses the UUID creation route and reserves Black for cataloged rooms. Game-service still applies that assignment through its local room transaction. Reads must not trigger internal participant updates or acquire cross-service locks.
 
 The planned application-level operations at that boundary are:
 

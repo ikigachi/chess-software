@@ -363,13 +363,15 @@ class DockerDeploymentIntegrationTest {
         }
     }
 
-    @Test void joinsAnExistingRoomThroughMatchesAndAwardsTheBlackSeatOnlyOnce() throws Exception {
+    @Test void awardsTheBlackSeatOfACoordinatedRoomOnlyOnce() throws Exception {
         try (var white = newBrowser(); var black = newBrowser(); var challenger = newBrowser();
              var workers = Executors.newFixedThreadPool(2)) {
             var whiteState = loadState(white);
             String whiteToken = whiteState.get("token").getAsString();
-            String code = readJsonResponse(sendJson(white, "/games", "POST",
-                    Map.of("name", "Legacy Alice", "token", whiteToken)), 201).get("id").getAsString();
+            String code = "SEAT01";
+            var creation = Map.of("name", "Recorded Alice", "token", whiteToken, "code", code,
+                    "operationKey", UUID.randomUUID().toString());
+            readJsonResponse(awaitCoordinatedCreation(white, creation), 201);
             var blackState = loadState(black);
             String blackToken = blackState.get("token").getAsString();
             var challengerState = loadState(challenger);
