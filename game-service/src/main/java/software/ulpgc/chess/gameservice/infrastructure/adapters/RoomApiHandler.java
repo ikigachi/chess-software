@@ -1,7 +1,6 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import io.javalin.http.Context;
-import io.javalin.http.Handler;
 import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.ports.MatchRoomEntry;
 import software.ulpgc.chess.gameservice.application.usecases.*;
@@ -11,20 +10,20 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-public final class RoomApiHandler implements Handler {
-    private final GetRoomUseCase get;
+public final class RoomApiHandler {
+    private final GetRoomUseCase roomQuery;
     private final EnterRoomUseCase enter;
     private final BrowserSessions sessions;
     private final RoomJsonCodec codec;
     private final MatchRoomEntry matches;
 
-    public RoomApiHandler(GetRoomUseCase get, EnterRoomUseCase enter, BrowserSessions sessions, RoomJsonCodec codec) {
-        this(get, enter, sessions, codec, null);
+    public RoomApiHandler(GetRoomUseCase roomQuery, EnterRoomUseCase enter, BrowserSessions sessions, RoomJsonCodec codec) {
+        this(roomQuery, enter, sessions, codec, null);
     }
 
-    public RoomApiHandler(GetRoomUseCase get, EnterRoomUseCase enter, BrowserSessions sessions, RoomJsonCodec codec,
+    public RoomApiHandler(GetRoomUseCase roomQuery, EnterRoomUseCase enter, BrowserSessions sessions, RoomJsonCodec codec,
                           MatchRoomEntry matches) {
-        this.get = Objects.requireNonNull(get);
+        this.roomQuery = Objects.requireNonNull(roomQuery);
         this.enter = Objects.requireNonNull(enter);
         this.sessions = Objects.requireNonNull(sessions);
         this.codec = Objects.requireNonNull(codec);
@@ -55,13 +54,16 @@ public final class RoomApiHandler implements Handler {
         }
 
         String gameId = matches.enter(code, player);
+        Room room;
+        try {
+            room = roomQuery.readConfirmedRoom(code);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException("The joined room is unavailable.", exception);
+        }
+        if (!room.game().id().equals(gameId) || !room.hasPlayer(player))
+            throw new IllegalStateException("The saved room does not match the confirmed entry.");
         synchronized (roomLock) {
             var current = sessions.verifyRoomSelection(context, session, fields.token(), player, previousCode, code);
-            Room room;
-            try { room = get.execute(code); }
-            catch (IllegalArgumentException exception) { throw new IllegalStateException("The joined room is unavailable.", exception); }
-            if (!room.game().id().equals(gameId) || !room.hasPlayer(player))
-                throw new IllegalStateException("The saved room does not match the confirmed entry.");
             showJoinedRoom(context, current, player, room);
         }
     }
@@ -98,11 +100,30 @@ public final class RoomApiHandler implements Handler {
         return new String(body, StandardCharsets.UTF_8);
     }
 
-    @Override public void handle(Context context) {
+    void showState(Context context, Object roomLock) {
         BrowserSessions.Session session = null;
         try {
-            session = sessions.getOrCreateSession(context);
-            snapshot(context, session, current(session), "");
+            String code;
+            synchronized (roomLock) {
+                session = sessions.getOrCreateSession(context);
+                code = session.code();
+                if (code == null) {
+                    snapshot(context, session, null, "");
+                    return;
+                }
+                var local = roomQuery.findLocalRoom(code);
+                if (local.isPresent()) {
+                    snapshot(context, session, local.orElseThrow(), "");
+                    return;
+                }
+            }
+
+            var room = roomQuery.readConfirmedRoom(code);
+            synchronized (roomLock) {
+                var current = sessions.verifyRoomSelection(context, session, session.token(), session.user(), code, code);
+                if (!room.hasPlayer(current.user())) throw new IllegalStateException("The player is missing from the selected room.");
+                snapshot(context, current, room, "");
+            }
         } catch (SecurityException exception) {
             error(context, 401, "Sign in again to continue.", null);
         } catch (IllegalArgumentException exception) {
@@ -112,10 +133,6 @@ public final class RoomApiHandler implements Handler {
         } catch (RuntimeException exception) {
             error(context, 500, ApiMessages.FAILED, session);
         }
-    }
-
-    private Room current(BrowserSessions.Session session) {
-        return session.code() == null ? null : get.execute(session.code());
     }
 
     private void snapshot(Context context, BrowserSessions.Session session, Room room, String message) {

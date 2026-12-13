@@ -11,6 +11,7 @@ import software.ulpgc.chess.gameservice.application.ports.BlackSeatWriter;
 import software.ulpgc.chess.gameservice.application.ports.ChessEngine;
 import software.ulpgc.chess.gameservice.application.ports.GameHistoryWriter;
 import software.ulpgc.chess.gameservice.application.ports.MatchCreator;
+import software.ulpgc.chess.gameservice.application.ports.MatchRoomEntry;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.usecases.*;
@@ -76,6 +77,12 @@ class GameHttpIntegrationTest {
 
     private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(
             R repository, Clock clock, MatchCreator matches, ChessEngine engine, GetRoomUseCase gameQuery) throws Exception {
+        start(repository, clock, matches, engine, gameQuery, null);
+    }
+
+    private <R extends RoomRepository & RoomCreationStore & GameHistoryWriter & BlackSeatWriter> void start(
+            R repository, Clock clock, MatchCreator matches, ChessEngine engine, GetRoomUseCase gameQuery,
+            MatchRoomEntry matchEntry) throws Exception {
         playerServer = createPlayerHttpServer(0);
         playerServer.start();
         playerIdentity = new HttpPlayerService(playerServer.uri());
@@ -83,8 +90,8 @@ class GameHttpIntegrationTest {
         var accountAccess = new AccountAccessUseCases(accountServices, accountServices);
         BrowserSessions sessions = new BrowserSessions(playerIdentity, accountAccess, clock);
         rooms = new GetRoomUseCase(repository);
-        RoomApiHandler api = new RoomApiHandler(rooms, new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository, repository)),
-                sessions, new RoomJsonCodec());
+        RoomApiHandler api = new RoomApiHandler(gameQuery, new EnterRoomUseCase(rooms, new JoinRoomUseCase(repository, repository)),
+                sessions, new RoomJsonCodec(), matchEntry);
         var duels = engine == null ? null : new StockfishDuelUseCases(repository, repository, engine);
         server = new GameHttpServer(0, api,
                 new GameApiHandler(new CreateRoomUseCase(repository), new CreateRoomOnceUseCase(repository), gameQuery,
@@ -227,7 +234,7 @@ class GameHttpIntegrationTest {
         }
     }
 
-    @Test void savesMovesByCatalogUuidWithoutALocalRoom(@TempDir Path directory) throws Exception {
+    @Test void entersViewsAndPlaysByCatalogUuidWithoutALocalRoom(@TempDir Path directory) throws Exception {
         stop();
         String code = "CATALOG1";
         String gameId = "9c9363bd-5528-468a-8fdc-6318af3c3603";
@@ -237,7 +244,11 @@ class GameHttpIntegrationTest {
         var recordedMatch = new AtomicReference<RecordedMatch>();
         var gameQuery = new GetRoomUseCase(repository, requestedCode ->
                 Optional.ofNullable(recordedMatch.get()).filter(match -> match.code().equals(requestedCode)), repository);
-        start(repository, Clock.systemUTC(), null, null, gameQuery);
+        start(repository, Clock.systemUTC(), null, null, gameQuery, (requestedCode, player) -> {
+            assertEquals(code, requestedCode);
+            assertTrue(recordedMatch.get().hasPlayer(player));
+            return gameId;
+        });
 
         var whiteSession = data(get(white, "/api/state"));
         var blackSession = data(get(black, "/api/state"));
@@ -254,9 +265,14 @@ class GameHttpIntegrationTest {
         String whiteToken = whiteSession.get("token").getAsString();
         recordedMatch.set(new RecordedMatch(code, gameId, whitePlayer, new User("other", "Other"), Instant.EPOCH));
         assertEquals(503, move(white, code, whiteToken, "e2", "e4").statusCode());
+        assertEquals(503, joinRoom(white, whiteToken, code, "Alice").statusCode());
         assertTrue(repository.findByGameId(gameId).orElseThrow().game().moves().isEmpty());
+        assertTrue(data(get(white, "/api/state")).get("room").isJsonNull());
 
         recordedMatch.set(new RecordedMatch(code, gameId, whitePlayer, blackPlayer, Instant.EPOCH));
+        var joined = joinRoom(white, whiteToken, code, "Alice");
+        assertEquals(200, joined.statusCode(), joined.body());
+        assertEquals(data(joined).get("room"), data(get(white, "/api/state")).get("room"));
         var played = move(white, code, whiteToken, "e2", "e4");
         assertEquals(200, played.statusCode(), played.body());
         assertEquals(gameId, data(played).get("id").getAsString());
@@ -265,7 +281,7 @@ class GameHttpIntegrationTest {
         assertEquals(200, reply.statusCode(), reply.body());
         assertEquals(2, repository.findByGameId(gameId).orElseThrow().game().moves().size());
         assertTrue(repository.findByCode(code).isEmpty());
-        assertTrue(data(get(white, "/api/state")).get("room").isJsonNull());
+        assertEquals(data(reply).get("room"), data(get(white, "/api/state")).get("room"));
     }
 
     private JsonObject data(HttpResponse<String> response) {

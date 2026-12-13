@@ -272,7 +272,7 @@ Game-service verifies account sessions before protected operations and permits g
 
 ### Planned service boundaries
 
-This table records the target responsibility split. The five Java services run in Compose. Matches-service reserves the code and game UUID and owns the confirmed catalog entry for keyed requests. Game-service uses the catalog and the saved game by UUID for creation responses and moves in coordinated rooms. The local room record supports entry and session views during the storage migration.
+This table records the target responsibility split. The five Java services run in Compose. Matches-service reserves the code and game UUID and owns the confirmed catalog entry for keyed requests. Game-service uses the catalog and the saved game by UUID for creation responses, entry responses and moves in coordinated rooms. The local room transaction still applies seat assignments during the storage migration.
 
 | Component | Responsibility and data ownership |
 | --- | --- |
@@ -702,7 +702,10 @@ display name. The same player can retry after a restart. A definitive entry reje
 that player's reservation. Re-entry preserves the participants and movements, and a full or missing
 room returns `400`. For rooms outside the catalog, matches-service records the result of the existing
 game-service entry flow. Without the matches-service origin, the public route uses the local entry
-use case. The browser selects the room after game-service checks that the original session still applies.
+use case. After coordinated entry, game-service reads the confirmed participants and game by UUID,
+then verifies the original session before selecting the room. `GET /api/state` uses the local room
+when available and can rebuild the selected room from the catalog and game by UUID. After a catalog
+lookup, it checks that the same player still has that room selected before sending the board.
 
 Room creation uses `RoomRepository` or `RoomCreationStore`. Taking the Black seat uses `BlackSeatWriter` to update the room
 and game assignments in one transaction. `GameHistoryWriter` saves turns from the expected game and its assigned player IDs.

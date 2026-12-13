@@ -24,9 +24,13 @@ public class GetRoomUseCase {
     }
 
     public Room execute(String code) {
-        return repository.findByCode(code)
+        return findLocalRoom(code)
                 .or(() -> findInCatalog(code))
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + code));
+    }
+
+    public Optional<Room> findLocalRoom(String code) {
+        return repository.findByCode(code);
     }
 
     public Room readConfirmedRoom(String code) {
@@ -35,7 +39,7 @@ public class GetRoomUseCase {
     }
 
     public Room readRoomForMove(String code) {
-        var local = repository.findByCode(code);
+        var local = findLocalRoom(code);
         return local.filter(room -> room.game().id().equals(code))
                 .or(() -> findInCatalog(code))
                 .or(() -> local)

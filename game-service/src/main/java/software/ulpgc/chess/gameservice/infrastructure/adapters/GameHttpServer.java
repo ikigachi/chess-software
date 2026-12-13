@@ -15,6 +15,7 @@ public final class GameHttpServer implements AutoCloseable {
     private static final String GAMES_PATH = "/games";
     private static final String GAME_PATH = "/games/{id}";
     private static final String STOCKFISH_DUEL_PATH = "/api/stockfish/games/{code}";
+    private static final String ROOM_STATE_PATH = "/api/state";
     private static final String ROOM_ENTRY_PATH = "/api/rooms/participants";
     private static final String ROOM_VIEW_PATH = "/api/rooms/view";
     private static final String MATCH_HISTORY_PATH = "/api/matches";
@@ -42,13 +43,14 @@ public final class GameHttpServer implements AutoCloseable {
             config.router.ignoreTrailingSlashes = false;
             config.router.handlerWrapper(endpoint -> MATCH_HISTORY_PATH.equals(endpoint.path) ||
                     HEALTH_PATH.equals(endpoint.path) ||
+                    ROOM_STATE_PATH.equals(endpoint.path) ||
                     GAME_PATH.equals(endpoint.path) ||
                     endpoint.method == HandlerType.POST && (GAMES_PATH.equals(endpoint.path) || ROOM_ENTRY_PATH.equals(endpoint.path))
                     ? endpoint.handler : context -> {
                         synchronized (roomLock) { endpoint.handler.handle(context); }
                     });
             config.routes.get(HEALTH_PATH, context -> context.status(204));
-            config.routes.get("/api/state", rooms);
+            config.routes.get(ROOM_STATE_PATH, context -> rooms.showState(context, roomLock));
             config.routes.get("/api/profile", profiles);
             config.routes.put("/api/profile", profiles);
             config.routes.get("/api/session", accounts::loadSession);

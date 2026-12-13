@@ -470,7 +470,7 @@ class DockerDeploymentIntegrationTest {
             assertEquals(code, entry.get("code").getAsString());
             assertEquals("Historical account Alice", entry.getAsJsonObject("white").get("name").getAsString());
             assertFalse(entry.has("token"));
-            assertEquals("Account Alice", readJsonResponse(send(anotherBrowser, "/api/profile", "GET", null), 200)
+            assertEquals("Account Alice", awaitProxyRead(anotherBrowser, "/api/profile")
                     .getAsJsonObject("profile").get("name").getAsString());
             recordMove(anotherBrowser, code, restored.get("token").getAsString(), "g1", "f3");
             readJsonResponse(sendJson(anotherBrowser, "/api/accounts/current", "DELETE", Map.of(
