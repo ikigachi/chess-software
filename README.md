@@ -111,11 +111,13 @@ docker compose exec -T consul wget -qO- http://127.0.0.1:8500/v1/agent/checks
 Use the [replica configuration](compose.replicas.yaml) to run two instances each of game-service
 and matches-service. Instances in each group share that service's SQLite volume. Both game instances
 use the same `REGALIA_BROWSER_SESSION_KEY` from the setup above. Consul registers each instance
-under its group name with a distinct ID and health check. NGINX still routes browser requests
-through `game-service:8081`.
+under its group name with a distinct ID and health check. NGINX discovers healthy instances through
+Consul DNS and uses them for browser game requests and calls between the two Java services. Its
+listeners on ports 8081 and 8085 are internal to the Compose network. The browser still uses port 8080.
 
 ```powershell
 docker compose -f compose.yaml -f compose.replicas.yaml up --build -d
+docker compose -f compose.yaml -f compose.replicas.yaml exec -T nginx nginx -t
 docker compose -f compose.yaml -f compose.replicas.yaml exec -T consul wget -qO- "http://127.0.0.1:8500/v1/health/service/game-service?passing"
 docker compose -f compose.yaml -f compose.replicas.yaml exec -T consul wget -qO- "http://127.0.0.1:8500/v1/health/service/matches-service?passing"
 ```

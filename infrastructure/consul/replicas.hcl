@@ -1,3 +1,13 @@
+addresses {
+  dns = "0.0.0.0"
+}
+
+recursors = ["127.0.0.11"]
+
+dns_config {
+  only_passing = true
+}
+
 services = [
   {
     name    = "game-service"

@@ -74,6 +74,7 @@ services:
       - matches-service
     volumes:
       - ./infrastructure/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./infrastructure/nginx/java-proxy.conf:/etc/nginx/regalia/java-proxy.conf:ro
       - ./chess-frontend/src/main/resources/web:/usr/share/nginx/html:ro
 
 volumes:
