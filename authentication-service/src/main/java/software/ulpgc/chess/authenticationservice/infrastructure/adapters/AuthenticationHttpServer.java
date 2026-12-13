@@ -18,6 +18,7 @@ public final class AuthenticationHttpServer implements AutoCloseable {
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
+            config.routes.get("/health", context -> context.status(204));
             config.routes.post("/sessions", authentication::login);
             config.routes.get("/sessions/current", authentication::resumeSession);
             config.routes.delete("/sessions/current", authentication::logout);
@@ -32,7 +33,12 @@ public final class AuthenticationHttpServer implements AutoCloseable {
             config.routes.exception(NotFoundResponse.class, (exception, context) ->
                     authentication.sendErrorResponse(context, 404, "Not found"));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
-                context.header("Allow", context.path().equals("/sessions") ? "POST" : "GET, DELETE");
+                String allowed = switch (context.path()) {
+                    case "/health" -> "GET";
+                    case "/sessions" -> "POST";
+                    default -> "GET, DELETE";
+                };
+                context.header("Allow", allowed);
                 authentication.sendErrorResponse(context, 405, "Method not allowed");
             });
             config.routes.exception(Exception.class, (exception, context) ->

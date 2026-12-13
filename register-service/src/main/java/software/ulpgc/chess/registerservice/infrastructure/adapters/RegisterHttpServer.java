@@ -19,6 +19,7 @@ public final class RegisterHttpServer implements AutoCloseable {
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
+            config.routes.get("/health", context -> context.status(204));
             config.routes.post("/accounts", accounts::registerAccount);
             config.routes.get("/accounts/by-player/{playerId}", accounts::lookupPlayerAccount);
             config.routes.delete("/accounts/current", accounts::deactivateAccount);
@@ -36,7 +37,7 @@ public final class RegisterHttpServer implements AutoCloseable {
                     accounts.sendErrorResponse(context, 404, "Not found"));
             config.routes.exception(MethodNotAllowedResponse.class, (exception, context) -> {
                 context.header("Allow", context.path().equals("/accounts") ? "POST"
-                        : context.path().startsWith("/accounts/by-player/") ? "GET" : "DELETE");
+                        : context.path().equals("/health") || context.path().startsWith("/accounts/by-player/") ? "GET" : "DELETE");
                 accounts.sendErrorResponse(context, 405, "Method not allowed");
             });
             config.routes.exception(Exception.class, (exception, context) ->

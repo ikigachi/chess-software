@@ -55,6 +55,12 @@ services:
     volumes:
       - accounts-data:/data
 
+  consul:
+    image: hashicorp/consul:1.22.7@sha256:a230dcea0bb107bd7958a912d1429fb7f9d399637de7ffb814b34412b9e8c543
+    command: ["agent", "-dev", "-client=127.0.0.1"]
+    volumes:
+      - ./infrastructure/consul/services.hcl:/consul/config/services.hcl:ro
+
   nginx:
     image: nginx:1.30.6-alpine@sha256:901e593c95dc85f5a729f5765516321366ef4ac401821431d408897e95287d0a
     ports:

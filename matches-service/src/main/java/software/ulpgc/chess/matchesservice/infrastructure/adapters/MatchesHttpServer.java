@@ -37,6 +37,7 @@ public final class MatchesHttpServer implements AutoCloseable {
         server = Javalin.create(config -> {
             config.http.prefer405over404 = true;
             config.router.ignoreTrailingSlashes = false;
+            config.routes.get("/health", context -> context.status(204));
             config.routes.get("/matches/{code}", this::retrieveMatch);
             if (queries != null) {
                 config.routes.get(InternalMatchQueriesHandler.HISTORY_PATH, queries::listPlayerMatches);

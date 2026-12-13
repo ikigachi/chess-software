@@ -70,6 +70,37 @@ class DockerDeploymentIntegrationTest {
         assertTrue(output.lines().anyMatch(line -> line.matches("bestmove [a-h][1-8][a-h][1-8]( .*)?")), output);
     }
 
+    @Test void consulRegistersJavaServicesAndDetectsAnInstanceGoingDownAndReturning() throws Exception {
+        awaitConsulChecks(List.of("game-service", "player-service", "register-service",
+                "authentication-service", "matches-service"), "passing");
+        try (var browser = newBrowser()) {
+            assertEquals(404, send(browser, "/health", "GET", null).statusCode());
+        }
+
+        runCompose("stop", "matches-service");
+        try {
+            awaitConsulChecks(List.of("matches-service"), "critical");
+        } finally {
+            runCompose("start", "matches-service");
+        }
+        awaitConsulChecks(List.of("matches-service"), "passing");
+    }
+
+    private void awaitConsulChecks(List<String> services, String status) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        do {
+            Path output = runCompose("exec", "-T", "consul", "wget", "-qO-",
+                    "http://127.0.0.1:8500/v1/agent/checks");
+            var checks = JsonParser.parseString(Files.readString(output)).getAsJsonObject();
+            if (services.stream().allMatch(service -> {
+                var check = checks.getAsJsonObject("service:" + service);
+                return check != null && status.equals(check.get("Status").getAsString());
+            })) return;
+            Thread.sleep(500);
+        } while (System.nanoTime() < deadline);
+        fail("Consul did not report " + status + " for " + services + ". See " + logDirectory);
+    }
+
     @Test void stockfishPlaysBlackThroughTheProxy() throws Exception {
         try (var browser = newBrowser()) {
             assertTrue(send(browser, "/", "GET", null).body().contains("Play Stockfish"));
