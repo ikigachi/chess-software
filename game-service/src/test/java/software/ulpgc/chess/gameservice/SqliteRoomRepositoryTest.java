@@ -14,6 +14,10 @@ import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -200,6 +204,44 @@ class SqliteRoomRepositoryTest {
         var reopened = repository(database);
         assertEquals(advanced, reopened.findByGameId(gameId).orElseThrow().game());
         assertEquals(new Room(stored.code(), white, black, advanced), reopened.findByCode(stored.code()).orElseThrow());
+    }
+
+    @Test void simultaneousTurnsFromTwoRepositoriesKeepOnlyTheFirstSavedMove() throws Exception {
+        Path path = directory.resolve("rooms.sqlite");
+        var firstRepository = repository(path);
+        var secondRepository = new SqliteRoomRepository(new SqliteDatabase(path));
+        User white = new User("white", "Alice");
+        Room room = Room.create("ROOM01", white).join(new User("black", "Bob"));
+        firstRepository.save(room);
+        var expected = GameWithSeats.from(room);
+        Game firstMove = expected.move(white.id(), move("e2e4", null));
+        Game secondMove = expected.move(white.id(), move("d2d4", null));
+
+        try (var workers = Executors.newFixedThreadPool(2);
+             var connection = DriverManager.getConnection("jdbc:sqlite:" + path);
+             var transaction = connection.createStatement()) {
+            transaction.executeUpdate("BEGIN IMMEDIATE");
+            var started = new CountDownLatch(2);
+            var firstWrite = workers.submit(() -> {
+                started.countDown();
+                return firstRepository.saveGameIfCurrent(expected, firstMove);
+            });
+            var secondWrite = workers.submit(() -> {
+                started.countDown();
+                return secondRepository.saveGameIfCurrent(expected, secondMove);
+            });
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertThrows(TimeoutException.class, () -> firstWrite.get(250, TimeUnit.MILLISECONDS));
+                assertThrows(TimeoutException.class, () -> secondWrite.get(250, TimeUnit.MILLISECONDS));
+            } finally {
+                transaction.executeUpdate("ROLLBACK");
+            }
+
+            boolean firstSaved = firstWrite.get(5, TimeUnit.SECONDS);
+            assertNotEquals(firstSaved, secondWrite.get(5, TimeUnit.SECONDS));
+            assertEquals(firstSaved ? firstMove : secondMove, secondRepository.findByGameId(room.game().id()).orElseThrow().game());
+        }
     }
 
     @Test void joiningPreservesStoredMovesAndRollsBackBothSeatWritesOnFailure() throws Exception {

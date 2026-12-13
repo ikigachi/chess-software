@@ -171,15 +171,19 @@ public final class SqliteRoomRepository implements RoomRepository, RoomCreationS
 
     @Override public boolean saveGameIfCurrent(GameWithSeats expected, Game updated) {
         if (!expected.game().id().equals(updated.id())) throw new IllegalArgumentException("The game identifier cannot change.");
-        try (var connection = database.openConnection()) {
-            connection.setAutoCommit(false);
+        try (var connection = database.openConnection(); var transaction = connection.createStatement()) {
+            transaction.executeUpdate("BEGIN IMMEDIATE");
             try {
                 boolean current = saveCurrentGame(connection, expected, updated);
-                connection.commit();
+                transaction.executeUpdate("COMMIT");
                 return current;
-            } catch (SQLException | IllegalArgumentException exception) {
-                rollback(connection, exception);
-                throw exception;
+            } catch (SQLException | RuntimeException failure) {
+                try {
+                    transaction.executeUpdate("ROLLBACK");
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
             }
         } catch (SQLException | IllegalArgumentException exception) {
             throw new IllegalStateException("Could not save the game history.", exception);
