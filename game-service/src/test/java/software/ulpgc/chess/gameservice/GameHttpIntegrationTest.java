@@ -438,7 +438,10 @@ class GameHttpIntegrationTest {
                 .header("Content-Type", "text/plain").PUT(HttpRequest.BodyPublishers.ofString("{}")).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(415, wrongType.statusCode());
-        assertEquals(413, sendProfileUpdateJson(white, "x".repeat(8193)).statusCode());
+        assertEquals(whiteToken, data(wrongType).get("token").getAsString());
+        var oversized = sendProfileUpdateJson(white, "x".repeat(8193));
+        assertEquals(413, oversized.statusCode());
+        assertEquals(whiteToken, data(oversized).get("token").getAsString());
         assertEquals(original, data(get(white, "/api/state")));
         assertEquals(otherProfile, data(get(black, "/api/profile")));
 

@@ -254,11 +254,14 @@ class AccountPermissionsHttpTest {
         var current = session(alice);
         for (String body : List.of("{", "[]", "null", "{\"token\":12}"))
             assertEquals(400, send(alice, "/api/session", "POST", body).statusCode());
-        assertEquals(413, send(alice, "/api/accounts", "POST", " ".repeat(8193)).statusCode());
+        var oversized = send(alice, "/api/accounts", "POST", " ".repeat(8193));
+        assertEquals(413, oversized.statusCode());
+        assertFalse(json(oversized).has("token"));
         var wrongType = alice.client.send(HttpRequest.newBuilder(game.uri().resolve("/api/accounts"))
                 .header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString("{}"))
                 .build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(415, wrongType.statusCode());
+        assertFalse(json(wrongType).has("token"));
         var foreignOrigin = alice.client.send(HttpRequest.newBuilder(game.uri().resolve("/api/accounts"))
                 .header("Content-Type", "application/json").header("Origin", "http://other.example")
                 .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(Map.of("token", token(current), "username", "alice", "password", PASSWORD))))

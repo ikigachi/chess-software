@@ -168,6 +168,10 @@ public final class RoomJsonCodec {
         return pieces;
     }
 
+    public String error(String message) {
+        return error(message, null);
+    }
+
     public String error(String message, String token) {
         return gson.toJson(new ErrorResponse(message, token));
     }

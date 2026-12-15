@@ -3,10 +3,10 @@ package software.ulpgc.chess.gameservice.infrastructure.adapters;
 import com.google.gson.*;
 import io.javalin.http.Context;
 import software.ulpgc.chess.gameservice.application.usecases.AccountAccessUseCases;
+import software.ulpgc.chess.gameservice.infrastructure.http.HttpRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 public final class BrowserAccountApiHandler {
@@ -78,18 +78,10 @@ public final class BrowserAccountApiHandler {
     }
 
     private JsonObject readJsonRequest(Context context) throws IOException {
-        String type = context.header("Content-Type");
-        if (type == null || !type.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            HttpResponses.json(context, 415, gson.toJson(new ErrorView("Expected application/json.")));
-            return null;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            HttpResponses.json(context, 413, gson.toJson(new ErrorView("Request too large")));
-            return null;
-        }
+        String body = HttpRequests.readJsonBody(context, message -> gson.toJson(new ErrorView(message)));
+        if (body == null) return null;
         try {
-            JsonObject fields = gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
+            JsonObject fields = gson.fromJson(body, JsonObject.class);
             if (fields == null) throw new IllegalArgumentException("Expected a JSON object.");
             return fields;
         } catch (JsonParseException exception) { throw new IllegalArgumentException("Invalid JSON request.", exception); }

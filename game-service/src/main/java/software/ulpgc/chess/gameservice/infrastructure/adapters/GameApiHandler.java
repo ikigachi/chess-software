@@ -15,11 +15,11 @@ import software.ulpgc.chess.gameservice.application.usecases.GetRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.StockfishDuelUseCases;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
+import software.ulpgc.chess.gameservice.infrastructure.http.HttpRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -68,7 +68,7 @@ public final class GameApiHandler {
     }
 
     void create(Context context, Object roomLock) throws IOException {
-        String body = jsonBody(context);
+        String body = HttpRequests.readJsonBody(context, codec::error);
         if (body == null) return;
         var request = codec.createRequest(body);
         try {
@@ -121,7 +121,7 @@ public final class GameApiHandler {
     private record CreationSession(BrowserSessions.Session session, String previousCode, String code, User user) {}
 
     void startStockfishDuel(Context context) throws IOException {
-        String body = jsonBody(context);
+        String body = HttpRequests.readJsonBody(context, codec::error);
         if (body == null) return;
         if (duels == null) throw new IllegalStateException("Stockfish is unavailable.");
         var request = codec.createRequest(body);
@@ -140,7 +140,7 @@ public final class GameApiHandler {
     }
 
     void move(Context context, Object roomLock) throws IOException {
-        String body = jsonBody(context);
+        String body = HttpRequests.readJsonBody(context, codec::error);
         if (body == null) return;
         var request = codec.moveRequest(body);
         String code = context.pathParam("id").toUpperCase(Locale.ROOT);
@@ -194,21 +194,7 @@ public final class GameApiHandler {
         return normalized;
     }
 
-    private String jsonBody(Context context) throws IOException {
-        String contentType = context.header("Content-Type");
-        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            error(context, 415, "Expected application/json.");
-            return null;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            error(context, 413, ApiMessages.REQUEST_TOO_LARGE);
-            return null;
-        }
-        return new String(body, StandardCharsets.UTF_8);
-    }
-
     public void error(Context context, int status, String message) {
-        HttpResponses.json(context, status, codec.error(message, null));
+        HttpResponses.json(context, status, codec.error(message));
     }
 }

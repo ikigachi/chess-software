@@ -30,17 +30,7 @@ public final class CoordinatorRequests {
 
     public String readJson(Context context) throws IOException {
         if (!authorize(context)) return null;
-        String contentType = context.header("Content-Type");
-        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            error(context, 415, "Expected application/json.");
-            return null;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            error(context, 413, ApiMessages.REQUEST_TOO_LARGE);
-            return null;
-        }
-        return new String(body, StandardCharsets.UTF_8);
+        return HttpRequests.readJsonBody(context, codec::error);
     }
 
     public static String requireGameUuid(String gameId) {
@@ -50,6 +40,6 @@ public final class CoordinatorRequests {
     }
 
     public void error(Context context, int status, String message) {
-        HttpResponses.json(context, status, codec.error(message, null));
+        HttpResponses.json(context, status, codec.error(message));
     }
 }

@@ -7,7 +7,6 @@ import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.http.*;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public final class RoomApiHandler {
@@ -31,7 +30,7 @@ public final class RoomApiHandler {
     }
 
     void enterRoom(Context context, Object roomLock) throws IOException {
-        String body = readJsonRequest(context);
+        String body = HttpRequests.readJsonBody(context, codec::error);
         if (body == null) return;
         var fields = codec.parseRoomEntryRequest(body);
         BrowserSessions.Session session;
@@ -74,7 +73,7 @@ public final class RoomApiHandler {
     }
 
     void stopViewingRoom(Context context) throws IOException {
-        String body = readJsonRequest(context);
+        String body = HttpRequests.readJsonBody(context, codec::error);
         if (body == null) return;
         String token = codec.readRoomViewToken(body);
         var session = sessions.findActiveSession(context).orElseThrow(SecurityException::new);
@@ -84,20 +83,6 @@ public final class RoomApiHandler {
         }
         sessions.clearRoomSelection(session);
         snapshot(context, session, null, ApiMessages.ROOM_VIEW_CLEARED);
-    }
-
-    private String readJsonRequest(Context context) throws IOException {
-        String contentType = context.header("Content-Type");
-        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            error(context, 415, "Expected application/json.", null);
-            return null;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            error(context, 413, ApiMessages.REQUEST_TOO_LARGE, null);
-            return null;
-        }
-        return new String(body, StandardCharsets.UTF_8);
     }
 
     void showState(Context context, Object roomLock) {

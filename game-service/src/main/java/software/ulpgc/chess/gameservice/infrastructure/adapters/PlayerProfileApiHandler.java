@@ -6,11 +6,11 @@ import io.javalin.http.HandlerType;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.usecases.PlayerProfileUseCases;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
+import software.ulpgc.chess.gameservice.infrastructure.http.HttpRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.HttpResponses;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 public final class PlayerProfileApiHandler implements Handler {
@@ -36,8 +36,9 @@ public final class PlayerProfileApiHandler implements Handler {
                 profile = session.accountToken() == null ? profiles.loadPlayerProfile(session.user(), session.credential())
                         : profiles.loadAccountProfile(session.user(), session.accountToken());
             } else {
-                var request = readProfileUpdateRequest(context, session);
-                if (request == null) return;
+                String body = HttpRequests.readJsonBody(context, message -> codec.error(message, session.token()));
+                if (body == null) return;
+                var request = codec.parsePlayerProfileUpdateRequest(body);
                 if (!session.token().equals(request.token())) {
                     sendErrorResponse(context, 403, ApiMessages.INVALID_TOKEN, session);
                     return;
@@ -56,21 +57,6 @@ public final class PlayerProfileApiHandler implements Handler {
         } catch (RuntimeException exception) {
             sendErrorResponse(context, 500, ApiMessages.FAILED, session);
         }
-    }
-
-    private RoomJsonCodec.UpdatePlayerProfileRequest readProfileUpdateRequest(Context context, BrowserSessions.Session session)
-            throws IOException {
-        String contentType = context.header("Content-Type");
-        if (contentType == null || !contentType.split(";", 2)[0].strip().equalsIgnoreCase("application/json")) {
-            sendErrorResponse(context, 415, "Expected application/json.", session);
-            return null;
-        }
-        byte[] body = context.bodyInputStream().readNBytes(8193);
-        if (body.length > 8192) {
-            sendErrorResponse(context, 413, ApiMessages.REQUEST_TOO_LARGE, session);
-            return null;
-        }
-        return codec.parsePlayerProfileUpdateRequest(new String(body, StandardCharsets.UTF_8));
     }
 
     private void sendErrorResponse(Context context, int status, String message, BrowserSessions.Session session) {
