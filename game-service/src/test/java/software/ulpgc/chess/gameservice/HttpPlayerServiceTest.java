@@ -3,7 +3,7 @@ package software.ulpgc.chess.gameservice;
 import io.javalin.Javalin;
 import org.junit.jupiter.api.Test;
 import software.ulpgc.chess.application.domain.model.User;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.HttpPlayerService;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpPlayerService;
 
 import java.net.URI;
 import java.util.List;

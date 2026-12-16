@@ -5,6 +5,7 @@ import io.javalin.http.MethodNotAllowedResponse;
 import io.javalin.http.HandlerType;
 import io.javalin.http.NotFoundResponse;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.AccountConflictException;
 import software.ulpgc.chess.gameservice.infrastructure.http.ApiMessages;
 
 import java.net.URI;

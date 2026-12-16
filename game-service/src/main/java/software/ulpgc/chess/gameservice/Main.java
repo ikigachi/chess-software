@@ -1,8 +1,11 @@
 package software.ulpgc.chess.gameservice;
 
 import software.ulpgc.chess.consuldiscovery.ConsulRegistration;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.application.usecases.*;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpAccountServices;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpMatchesService;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpPlayerService;
 import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 

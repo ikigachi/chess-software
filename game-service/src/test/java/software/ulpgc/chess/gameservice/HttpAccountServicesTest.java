@@ -7,8 +7,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import software.ulpgc.chess.gameservice.application.ports.AccountAuthentication;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.AccountConflictException;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.HttpAccountServices;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.AccountConflictException;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpAccountServices;
 
 import java.net.URI;
 import java.time.Instant;

@@ -16,6 +16,8 @@ import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpMatchesService;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpPlayerService;
 import software.ulpgc.chess.gameservice.infrastructure.http.*;
 import software.ulpgc.chess.playerservice.application.usecases.ResolvePlayerUseCase;
 import software.ulpgc.chess.playerservice.application.usecases.RenamePlayerUseCase;

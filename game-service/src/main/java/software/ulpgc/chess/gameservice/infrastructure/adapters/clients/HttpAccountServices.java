@@ -1,4 +1,4 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.clients;
 
 import com.google.gson.*;
 import software.ulpgc.chess.gameservice.application.ports.AccountAuthentication;

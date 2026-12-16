@@ -1,4 +1,4 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.clients;
 
 public final class AccountConflictException extends IllegalArgumentException {
     public AccountConflictException() {
