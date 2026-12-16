@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.BrowserSessionStore.SavedSession;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.BrowserSessionStore.SessionChanged;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;

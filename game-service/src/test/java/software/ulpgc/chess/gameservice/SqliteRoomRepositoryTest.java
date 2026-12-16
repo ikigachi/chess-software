@@ -6,8 +6,8 @@ import software.ulpgc.chess.application.domain.model.*;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.JoinRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteRoomRepository;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

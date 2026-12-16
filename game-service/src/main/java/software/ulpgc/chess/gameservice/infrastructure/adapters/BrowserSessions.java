@@ -6,6 +6,7 @@ import software.ulpgc.chess.gameservice.application.ports.AccountAuthentication;
 import software.ulpgc.chess.gameservice.application.ports.PlayerIdentity;
 import software.ulpgc.chess.gameservice.application.usecases.AccountAccessUseCases;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.BrowserSessionStore.SavedSession;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
 
 import java.time.Clock;
 import java.time.Duration;

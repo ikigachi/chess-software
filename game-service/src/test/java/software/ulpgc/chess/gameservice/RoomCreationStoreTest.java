@@ -7,9 +7,9 @@ import software.ulpgc.chess.gameservice.application.domain.model.RoomCreation;
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
 import software.ulpgc.chess.gameservice.application.usecases.CreateRoomOnceUseCase;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.InMemoryRoomRepository;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.InMemoryRoomRepository;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteRoomRepository;
 
 import java.nio.file.Path;
 import java.sql.SQLException;

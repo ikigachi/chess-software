@@ -1,4 +1,4 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.persistence;
 
 import software.ulpgc.chess.application.domain.model.Game;
 import software.ulpgc.chess.application.domain.model.GameWithSeats;

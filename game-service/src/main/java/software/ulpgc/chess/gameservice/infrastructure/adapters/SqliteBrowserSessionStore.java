@@ -1,6 +1,7 @@
 package software.ulpgc.chess.gameservice.infrastructure.adapters;
 
 import software.ulpgc.chess.application.domain.model.User;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;

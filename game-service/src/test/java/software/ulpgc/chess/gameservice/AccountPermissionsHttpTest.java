@@ -9,6 +9,8 @@ import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpAccountServices;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.clients.HttpPlayerService;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteRoomRepository;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 import software.ulpgc.chess.playerservice.application.usecases.*;
 import software.ulpgc.chess.playerservice.infrastructure.adapters.PlayerApiHandler;

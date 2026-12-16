@@ -2,7 +2,7 @@ package software.ulpgc.chess.gameservice;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
 
 import java.nio.file.Path;
 import java.sql.SQLException;

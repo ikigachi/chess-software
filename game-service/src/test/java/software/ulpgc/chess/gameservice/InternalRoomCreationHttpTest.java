@@ -11,6 +11,10 @@ import software.ulpgc.chess.gameservice.application.domain.model.RoomCreationCon
 import software.ulpgc.chess.gameservice.application.ports.RoomCreationStore;
 import software.ulpgc.chess.gameservice.application.usecases.*;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.*;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.InMemoryRoomRepository;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteGameCreationStore;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteRoomRepository;
 import software.ulpgc.chess.gameservice.infrastructure.http.CoordinatorRequests;
 import software.ulpgc.chess.gameservice.infrastructure.http.RoomJsonCodec;
 

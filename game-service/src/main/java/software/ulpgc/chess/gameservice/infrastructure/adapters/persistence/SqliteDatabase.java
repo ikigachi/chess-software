@@ -1,4 +1,4 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.persistence;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

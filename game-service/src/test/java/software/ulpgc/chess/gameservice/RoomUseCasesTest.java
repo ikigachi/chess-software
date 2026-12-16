@@ -15,7 +15,7 @@ import software.ulpgc.chess.gameservice.application.usecases.GetRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.JoinRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.EnterRoomUseCase;
 import software.ulpgc.chess.gameservice.application.usecases.MoveUseCase;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.InMemoryRoomRepository;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.InMemoryRoomRepository;
 
 import java.util.List;
 import java.util.Optional;

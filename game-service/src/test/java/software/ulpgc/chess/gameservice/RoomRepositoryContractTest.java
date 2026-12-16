@@ -6,9 +6,9 @@ import software.ulpgc.chess.application.domain.model.Move;
 import software.ulpgc.chess.application.domain.model.Room;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.ports.RoomRepository;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.InMemoryRoomRepository;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteRoomRepository;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.InMemoryRoomRepository;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteRoomRepository;
 
 import java.nio.file.Path;
 
