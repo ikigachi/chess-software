@@ -239,7 +239,7 @@ defines the rules. Each service has its own `application` and `infrastructure` p
 
 | Role in a move | Classes and responsibility |
 | --- | --- |
-| HTTP input | `GameHttpServer` registers the route. [GameApiHandler](game-service/src/main/java/software/ulpgc/chess/gameservice/infrastructure/adapters/GameApiHandler.java) verifies the browser session and resolves the room. |
+| HTTP input | `GameHttpServer` registers the route. [GameApiHandler](game-service/src/main/java/software/ulpgc/chess/gameservice/infrastructure/adapters/web/GameApiHandler.java) verifies the browser session and resolves the room. |
 | Transport | `HttpRequests` checks the media type and byte limit. `RoomJsonCodec` maps JSON to values and serializes responses. |
 | Application entry point | [MoveUseCase.execute](game-service/src/main/java/software/ulpgc/chess/gameservice/application/usecases/MoveUseCase.java) receives the expected game, player ID and move. |
 | Domain | `GameWithSeats` checks the actor. `Game` and `State` apply the rules and build the next position and history. |

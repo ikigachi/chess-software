@@ -1,4 +1,4 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.web;
 
 import software.ulpgc.chess.application.domain.model.User;
 

@@ -1,11 +1,11 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.web;
 
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.User;
 import software.ulpgc.chess.gameservice.application.ports.AccountAuthentication;
 import software.ulpgc.chess.gameservice.application.ports.PlayerIdentity;
 import software.ulpgc.chess.gameservice.application.usecases.AccountAccessUseCases;
-import software.ulpgc.chess.gameservice.infrastructure.adapters.BrowserSessionStore.SavedSession;
+import software.ulpgc.chess.gameservice.infrastructure.adapters.web.BrowserSessionStore.SavedSession;
 import software.ulpgc.chess.gameservice.infrastructure.adapters.persistence.SqliteDatabase;
 
 import java.time.Clock;

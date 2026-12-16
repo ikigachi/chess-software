@@ -1,4 +1,4 @@
-package software.ulpgc.chess.gameservice.infrastructure.adapters;
+package software.ulpgc.chess.gameservice.infrastructure.adapters.web;
 
 import io.javalin.http.Context;
 import software.ulpgc.chess.application.domain.model.Game;
